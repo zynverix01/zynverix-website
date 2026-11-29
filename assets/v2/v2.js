@@ -18,9 +18,12 @@
   if (cfg.email) document.querySelectorAll("[data-email]").forEach(function (a) { a.href = "mailto:" + cfg.email; if (a.hasAttribute("data-email-text")) a.textContent = cfg.email; });
   document.querySelectorAll("[data-linkedin]").forEach(function (a) { if (isHttps(cfg.linkedinUrl)) { a.href = cfg.linkedinUrl; a.hidden = false; } else a.hidden = true; });
   document.querySelectorAll("[data-year]").forEach(function (el) { el.textContent = new Date().getFullYear(); });
-  if (cfg.gaMeasurementId && /^G-[A-Z0-9]+$/.test(cfg.gaMeasurementId)) {
+  function zvGA() {
     var g = document.createElement("script"); g.async = true; g.src = "https://www.googletagmanager.com/gtag/js?id=" + cfg.gaMeasurementId; document.head.appendChild(g);
     window.dataLayer = window.dataLayer || []; window.gtag = function () { window.dataLayer.push(arguments); }; window.gtag("js", new Date()); window.gtag("config", cfg.gaMeasurementId);
+  }
+  if (cfg.gaMeasurementId && /^G-[A-Z0-9]+$/.test(cfg.gaMeasurementId)) {
+    if (window.ZV_CONSENT === "all") zvGA(); else document.addEventListener("zv-consent-granted", zvGA, { once: true });
   }
 
   /* ---- mobile menu ---- */

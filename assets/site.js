@@ -171,6 +171,10 @@
 
       var d = new FormData(form);
       e.preventDefault();
+      // Spam trap: real visitors never see or fill "bot-field", so a filled one is a bot. Pretend success.
+      if ((d.get("bot-field") || "").trim()) { location.href = "/thank-you/"; return; }
+      d.delete("bot-field");
+      d.set("_gotcha", "");
 
       if (provider === "netlify") {
         var sbtn = form.querySelector('button[type="submit"]');
@@ -547,7 +551,8 @@
 })();
 
 /* ---- Google Analytics 4 (loads only when a Measurement ID is set in config.js) ---- */
-(function () {
+(function zvGA() {
+  if (window.ZV_CONSENT !== "all") { document.addEventListener("zv-consent-granted", zvGA, { once: true }); return; }
   var id = ((window.ZYNVERIX_CONFIG || {}).gaMeasurementId || "").trim();
   if (!/^G-[A-Z0-9]+$/i.test(id) || /^(localhost|127\.)/.test(location.hostname) || location.protocol === "file:") return;
   window.dataLayer = window.dataLayer || [];
