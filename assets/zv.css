@@ -340,3 +340,4 @@ a.card:hover .tile, a.card:focus-visible .tile { background: linear-gradient(160
 .js .rv { opacity: 0; transform: translateY(22px); }
 .js .rv.in { opacity: 1; transform: none; transition: opacity .7s ease, transform .7s cubic-bezier(.2,.7,.2,1); transition-delay: var(--d, 0s); }
 @media (prefers-reduced-motion: reduce) { .js .rv { opacity: 1; transform: none; } a.card:hover { transform: none; } }
+@font-face { font-family: "Fredoka"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/fredoka-latin-600-normal.woff2") format("woff2"); }

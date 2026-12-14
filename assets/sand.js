@@ -5,8 +5,9 @@
   var ctx = canvas.getContext("2d");
   var WORD = canvas.getAttribute("data-word") || "ZYNVERIX";
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var COLORS = ["#E8D5AE", "#D9C08F", "#C9A86E", "#B68F55", "#F3E6C8", "#9C7745"];
-  var WEIGHTS = [0.26, 0.24, 0.18, 0.12, 0.12, 0.08];
+  var COLOR = "#CCD0CF"; // one theme colour; brightness buckets only change opacity
+  var COLORS = [0.85, 0.7, 0.55, 0.42, 1, 0.3];
+  var WEIGHTS = [0.45, 0.3, 0, 0, 0.25, 0];
   var logo = null;
   var dpr = Math.min(window.devicePixelRatio || 1, 2);
   var W = 0, H = 0, N = 0, size = 1.6;
@@ -39,8 +40,8 @@
       o.drawImage(logo, (W - lw) / 2, 10, lw, logoH);
     }
     var fs = wordH * 0.95;
-    o.font = "800 " + fs + "px Manrope, Inter, system-ui, sans-serif";
-    while (o.measureText(WORD).width > W * 0.94 && fs > 20) { fs -= 2; o.font = "800 " + fs + "px Manrope, Inter, system-ui, sans-serif"; }
+    o.font = "600 " + fs + "px Fredoka, Nunito, \"Varela Round\", system-ui, sans-serif";
+    while (o.measureText(WORD).width > W * 0.94 && fs > 20) { fs -= 2; o.font = "600 " + fs + "px Fredoka, Nunito, \"Varela Round\", system-ui, sans-serif"; }
     o.textAlign = "center"; o.textBaseline = "middle"; o.fillStyle = "#fff";
     o.fillText(WORD, W / 2, 10 + logoH + gapY + wordH / 2 + fs * 0.04);
     var logoBottom = logo ? 10 + logoH + 2 : 0;
@@ -102,10 +103,12 @@
 
   function draw() {
     ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = COLOR;
     for (var c = 0; c < COLORS.length; c++) {
-      ctx.fillStyle = COLORS[c];
+      ctx.globalAlpha = COLORS[c];
       for (var i = 0; i < N; i++) if (col[i] === c) ctx.fillRect(x[i], y[i], size, size);
     }
+    ctx.globalAlpha = 1;
   }
 
   function loop() {
@@ -148,5 +151,5 @@
     img.onerror = function () { res(); };
     img.src = logoSrc;
   });
-  Promise.all([document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(), logoReady]).then(function () { build(); start(); });
+  Promise.all([document.fonts && document.fonts.load ? document.fonts.load("600 100px Fredoka").catch(function () {}) : Promise.resolve(), logoReady]).then(function () { build(); start(); });
 })();
