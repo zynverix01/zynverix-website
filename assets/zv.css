@@ -285,3 +285,37 @@ form.cf { background: var(--white); border: 1px solid var(--line-light); border-
 .mt-32 { margin-top: 32px; }
 .stack-sm { display: grid; gap: 10px; }
 .notfound { min-height: 60vh; display: grid; place-items: center; text-align: center; }
+
+/* Blue accent, matched to the logo (added Dec 2026) */
+:root { --blue: #2F74DE; --blue-hi: #4B93F5; --blue-soft: #6AA8F7; --blue-ink: #1E5FC2; --blue-tint: #E4EEFD; }
+.btn-light, .btn-dark { background: linear-gradient(180deg, var(--blue-hi), var(--blue)); color: #fff; border-color: transparent; box-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 12px 30px -12px rgba(47,116,222,.65); }
+.btn-light:hover, .btn-dark:hover { background: linear-gradient(180deg, #5DA0F8, var(--blue-hi)); }
+.btn-ghost:hover { border-color: var(--blue-soft); }
+.btn-line:hover { border-color: var(--blue); color: var(--blue-ink); }
+.eyebrow { color: var(--blue); }
+.eyebrow::before { background: var(--blue); }
+.dark .eyebrow, .deep .eyebrow { color: var(--blue-soft); }
+.dark .eyebrow::before, .deep .eyebrow::before { background: var(--blue-soft); }
+.tile { color: var(--blue-soft); }
+.light .tile, .paper .tile { color: var(--blue); }
+.dark.glow::before { background: radial-gradient(900px 520px at 8% -10%, rgba(75,147,245,.22), transparent 60%), radial-gradient(700px 500px at 100% 100%, rgba(37,55,69,.55), transparent 65%); }
+.card .more, .contact-info .line a { color: var(--blue); }
+.dark .card .more, .deep .card .more { color: var(--blue-soft); }
+.tags li { background: var(--blue-tint); color: var(--blue-ink); }
+.dark .tags li, .deep .tags li { background: rgba(75,147,245,.14); color: #CFE1FC; }
+.step::before { color: var(--blue-soft); }
+.step { border-top: 2px solid rgba(75,147,245,.45); }
+.deliv .ic { background: var(--blue); color: #fff; }
+ul.ticks .ic, .faq summary .ic, .prob .arrow { color: var(--blue); }
+.dark ul.ticks .ic, .deep ul.ticks .ic, .dark .faq summary .ic { color: var(--blue-soft); }
+.prob .arrow { background: var(--blue-tint); }
+.chip .ic { color: var(--blue-soft); }
+.stack .pill:nth-of-type(-n+4) .dot { color: var(--blue-soft); border-color: rgba(106,168,247,.35); }
+.stack .pill:nth-of-type(n+5) .dot { color: var(--blue); }
+.fact b { color: #fff; }
+.fact b::after { content: ""; display: block; width: 26px; height: 3px; border-radius: 3px; background: var(--blue-hi); margin-top: 10px; }
+.cta { background: radial-gradient(600px 300px at 0% 0%, rgba(75,147,245,.32), transparent 70%), linear-gradient(160deg, var(--slate), var(--ink)); }
+.nav .dd .mega a:hover .tile { color: #fff; background: linear-gradient(160deg, var(--blue-hi), var(--blue)); }
+.legal a, .cf .note a { color: var(--blue); }
+:focus-visible { outline-color: var(--blue-hi); }
+.cf input:focus, .cf select:focus, .cf textarea:focus { outline-color: var(--blue); }
