@@ -31,6 +31,27 @@
     burger.querySelector("use").setAttribute("href", open ? "#i-close" : "#i-menu");
   });
 
+  // Reveal cards on scroll, staggered within each grid; light follows the pointer on linked cards
+  var rv = document.querySelectorAll(".grid-2 > .card, .grid-3 > .card, .grid-4 > .card, .prob, .step, .deliv li, .faq details");
+  if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    document.documentElement.classList.add("js");
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+    }, { threshold: 0.12, rootMargin: "0px 0px -40px 0px" });
+    rv.forEach(function (el) {
+      var i = Array.prototype.indexOf.call(el.parentNode.children, el);
+      el.style.setProperty("--d", (i % 4) * 0.08 + "s");
+      el.classList.add("rv"); io.observe(el);
+    });
+  }
+  document.querySelectorAll("a.card").forEach(function (c) {
+    c.addEventListener("pointermove", function (e) {
+      var r = c.getBoundingClientRect();
+      c.style.setProperty("--mx", (e.clientX - r.left - r.width / 2) * 0.6 + "px");
+      c.style.setProperty("--my", (e.clientY - r.top - r.height / 2) * 0.6 + "px");
+    });
+  });
+
   // Year
   document.querySelectorAll("[data-year]").forEach(function (el) { el.textContent = new Date().getFullYear(); });
 

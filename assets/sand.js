@@ -5,8 +5,9 @@
   var ctx = canvas.getContext("2d");
   var WORD = canvas.getAttribute("data-word") || "ZYNVERIX";
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var COLORS = ["#CCD0CF", "#9BA8AB", "#E9ECEB", "#6AA8F7", "#4B93F5", "#4A5C6A"];
-  var WEIGHTS = [0.30, 0.22, 0.16, 0.14, 0.10, 0.08];
+  var COLORS = ["#E8D5AE", "#D9C08F", "#C9A86E", "#B68F55", "#F3E6C8", "#9C7745"];
+  var WEIGHTS = [0.26, 0.24, 0.18, 0.12, 0.12, 0.08];
+  var logo = null;
   var dpr = Math.min(window.devicePixelRatio || 1, 2);
   var W = 0, H = 0, N = 0, size = 1.6;
   var hx, hy, x, y, vx, vy, col; // typed arrays
@@ -22,22 +23,30 @@
   function build() {
     var rect = canvas.getBoundingClientRect();
     W = Math.max(280, Math.round(rect.width));
-    H = Math.round(Math.min(380, Math.max(150, W * 0.26)));
+    var wordH = Math.round(Math.min(300, Math.max(110, W * 0.2)));
+    var logoH = logo ? Math.round(wordH * 1.05) : 0;
+    var gapY = logo ? Math.round(wordH * 0.18) : 0;
+    H = logoH + gapY + wordH + 20;
     canvas.style.height = H + "px";
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Draw the word off-screen and sample its pixels
+    // Draw the logo and the word off-screen, then sample their pixels
     var off = document.createElement("canvas"); off.width = W; off.height = H;
     var o = off.getContext("2d");
-    var fs = H * 0.9;
+    if (logo) {
+      var lw = logoH * (logo.naturalWidth / logo.naturalHeight);
+      o.drawImage(logo, (W - lw) / 2, 10, lw, logoH);
+    }
+    var fs = wordH * 0.95;
     o.font = "800 " + fs + "px Manrope, Inter, system-ui, sans-serif";
     while (o.measureText(WORD).width > W * 0.94 && fs > 20) { fs -= 2; o.font = "800 " + fs + "px Manrope, Inter, system-ui, sans-serif"; }
     o.textAlign = "center"; o.textBaseline = "middle"; o.fillStyle = "#fff";
-    o.fillText(WORD, W / 2, H / 2 + fs * 0.04);
+    o.fillText(WORD, W / 2, 10 + logoH + gapY + wordH / 2 + fs * 0.04);
+    var logoBottom = logo ? 10 + logoH + 2 : 0;
     var data = o.getImageData(0, 0, W, H).data;
 
-    var target = W < 600 ? 3800 : W < 1000 ? 6500 : 11000;
+    var target = W < 600 ? 5000 : W < 1000 ? 9000 : 15000;
     var filled = 0;
     for (var i = 3; i < data.length; i += 4 * 3) if (data[i] > 128) filled++;
     var gap = Math.max(1.6, Math.sqrt((filled * 3) / target));
@@ -49,14 +58,21 @@
         var jx = px + (Math.random() - 0.5) * gap * 0.6, jy = py + (Math.random() - 0.5) * gap * 0.6;
         var ix = Math.round(jx), iy = Math.round(jy);
         if (ix < 0 || iy < 0 || ix >= W || iy >= H) continue;
-        if (data[(iy * W + ix) * 4 + 3] > 128) pts.push(jx, jy);
+        var di = (iy * W + ix) * 4;
+        if (data[di + 3] <= 128) continue;
+        if (iy < logoBottom) {
+          // Logo: shade grains by the logo's own light and dark areas so its 3D shape shows
+          var lum = (data[di] * 0.3 + data[di + 1] * 0.59 + data[di + 2] * 0.11) / 255;
+          if (Math.random() > 0.25 + lum * 0.9) continue;
+          pts.push(jx, jy, lum > 0.72 ? 4 : lum > 0.55 ? 0 : lum > 0.4 ? 1 : lum > 0.28 ? 2 : lum > 0.18 ? 3 : 5);
+        } else pts.push(jx, jy, pickColor());
       }
     }
-    N = pts.length / 2;
+    N = pts.length / 3;
     hx = new Float32Array(N); hy = new Float32Array(N); x = new Float32Array(N); y = new Float32Array(N);
     vx = new Float32Array(N); vy = new Float32Array(N); col = new Uint8Array(N);
     for (var k = 0; k < N; k++) {
-      hx[k] = pts[2 * k]; hy[k] = pts[2 * k + 1]; col[k] = pickColor();
+      hx[k] = pts[3 * k]; hy[k] = pts[3 * k + 1]; col[k] = pts[3 * k + 2];
       if (reduce) { x[k] = hx[k]; y[k] = hy[k]; }
       else { x[k] = Math.random() * W; y[k] = H + Math.random() * H * 0.6; } // start as loose sand below, then gather
       vx[k] = 0; vy[k] = 0;
@@ -124,5 +140,13 @@
     t = setTimeout(function () { if (Math.round(canvas.getBoundingClientRect().width) !== W) { build(); start(); } }, 200);
   });
 
-  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(function () { build(); start(); });
+  var logoSrc = canvas.getAttribute("data-logo");
+  var logoReady = new Promise(function (res) {
+    if (!logoSrc) return res();
+    var img = new Image();
+    img.onload = function () { logo = img; res(); };
+    img.onerror = function () { res(); };
+    img.src = logoSrc;
+  });
+  Promise.all([document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(), logoReady]).then(function () { build(); start(); });
 })();
