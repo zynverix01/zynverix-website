@@ -253,7 +253,8 @@ form.cf { background: var(--white); border: 1px solid var(--line-light); border-
 
 /* Team */
 .person { text-align: left; }
-.person img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 18px; background: var(--paper); }
+.person { align-items: center; text-align: center; }
+.person img { width: 150px; height: 150px; aspect-ratio: 1; object-fit: cover; border-radius: 50%; background: var(--paper); border: 4px solid var(--white); box-shadow: 0 0 0 1px var(--line-light), var(--shadow-soft); }
 .person h3 { font-size: 20px; }
 
 /* Legal */
