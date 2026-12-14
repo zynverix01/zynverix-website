@@ -36,14 +36,14 @@
     document.dispatchEvent(new Event("zv-consent-granted"));
   }
 
-  var css = "#zv-cookie{position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483000;max-width:560px;margin-left:auto;background:#0B132B;color:#F4F6FB;border:1px solid rgba(255,255,255,.14);border-radius:14px;box-shadow:0 18px 50px rgba(0,0,0,.35);padding:18px 20px;font:14px/1.55 Inter,system-ui,-apple-system,sans-serif}" +
+  var css = "#zv-cookie{position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483000;max-width:560px;margin-left:auto;background:#11212D;color:#E9ECEB;border:1px solid rgba(155,168,171,.22);border-radius:22px;box-shadow:0 18px 50px rgba(0,0,0,.35);padding:18px 20px;font:14px/1.55 Inter,system-ui,-apple-system,sans-serif}" +
     "#zv-cookie h2{font-size:15px;font-weight:700;margin:0 0 6px;color:#fff}" +
-    "#zv-cookie p{margin:0 0 14px;color:#C9D1E4}" +
-    "#zv-cookie a{color:#7FB2FF;text-decoration:underline}" +
+    "#zv-cookie p{margin:0 0 14px;color:#9BA8AB}" +
+    "#zv-cookie a{color:#CCD0CF;text-decoration:underline}" +
     "#zv-cookie .zv-row{display:flex;flex-wrap:wrap;gap:8px}" +
-    "#zv-cookie button{font:600 14px Inter,system-ui,sans-serif;border-radius:999px;padding:10px 18px;cursor:pointer;border:1px solid rgba(255,255,255,.28);background:transparent;color:#fff}" +
-    "#zv-cookie button.zv-accept{background:#2F6FDE;border-color:#2F6FDE}" +
-    "#zv-cookie button:focus-visible{outline:2px solid #7FB2FF;outline-offset:2px}" +
+    "#zv-cookie button{font:600 14px Inter,system-ui,sans-serif;border-radius:999px;padding:10px 18px;cursor:pointer;border:1px solid rgba(204,208,207,.32);background:transparent;color:#fff}" +
+    "#zv-cookie button.zv-accept{background:#CCD0CF;border-color:#CCD0CF;color:#06141B}" +
+    "#zv-cookie button:focus-visible{outline:2px solid #CCD0CF;outline-offset:2px}" +
     ".zv-cookie-link{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-decoration:inherit;opacity:inherit}" +
     "@media (max-width:480px){#zv-cookie{left:12px;right:12px;bottom:12px;padding:16px}#zv-cookie button{flex:1 1 auto}}";
 

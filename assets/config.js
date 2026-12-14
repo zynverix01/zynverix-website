@@ -21,7 +21,7 @@
  * testimonials Real client testimonials for the homepage. The section stays hidden while this list is empty.
  *              ONLY add a quote from a real client, word for word, with their written permission to publish it.
  *              Never write, edit the meaning of, or invent a testimonial (FTC rules on fake reviews).
- *              Example: { quote: "…their exact words…", name: "Jane Doe", role: "Realtor", company: "Doe Realty", photo: "" }
+ *              Example: { quote: "…their exact words…", name: "Jane Doe", role: "Owner", company: "Doe Salon", photo: "" }
  *              photo is optional, e.g. "assets/testimonials/jane.webp".
  * demos        Paste a video URL (MP4, or a YouTube/Loom/Vimeo embed URL) to replace a
  *              "coming soon" placeholder with the real video.
@@ -46,8 +46,6 @@ window.ZYNVERIX_CONFIG = {
 
   demos: {
     instantResponse: "",   // homepage Demo 01
-    followUpPipeline: "",  // homepage Demo 02
-    realEstate: "",        // Projects page Demo 01
-    homeServices: ""       // Projects page Demo 02
+    followUpPipeline: ""   // homepage Demo 02
   }
 };
