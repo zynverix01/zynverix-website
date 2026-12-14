@@ -81,6 +81,15 @@
 
   // Google Analytics, only after the visitor accepts cookies
   function ga() {
+    var gtm = (cfg.gtmId || "").trim();
+    if (/^GTM-[A-Z0-9]+$/.test(gtm) && !window.zvGtm) {
+      window.zvGtm = true;
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = window.gtag || function () { dataLayer.push(arguments); };
+      gtag("js", new Date());
+      dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
+      var t = document.createElement("script"); t.async = true; t.src = "https://www.googletagmanager.com/gtm.js?id=" + gtm; document.head.appendChild(t);
+    }
     var id = (cfg.gaMeasurementId || "").trim();
     if (!/^G-[A-Z0-9]+$/.test(id) || window.gtag) return;
     var s = document.createElement("script"); s.async = true; s.src = "https://www.googletagmanager.com/gtag/js?id=" + id; document.head.appendChild(s);

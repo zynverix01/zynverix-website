@@ -33,6 +33,7 @@ window.ZYNVERIX_CONFIG = {
   setupTime: "",
 
   gaMeasurementId: "",
+  gtmId: "GTM-PZQ3FWSJ",   // Google tag (Tag Manager). Loads only after the visitor accepts cookies.
 
   contactForm: { provider: "https://formspree.io/f/mwlvgqyr" },
 
