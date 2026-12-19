@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Download Zynverix POS for Windows</title>
+<link rel="stylesheet" href="site.css"><link rel="icon" href="zynverix.svg">
+<style>body{background:#f5f3ff}main{max-width:760px;margin:0 auto;padding:40px 16px;display:flex;flex-direction:column;gap:18px}
+.step{display:grid;grid-template-columns:44px 1fr;gap:14px;align-items:start}.num{width:44px;height:44px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font:800 18px/1 Outfit,system-ui,sans-serif}
+.warn{border:1px solid #f1dc78;background:#fffbe6;border-radius:12px;padding:12px 14px}.mock{display:inline-block;background:#202124;color:#e8eaed;border-radius:8px;padding:2px 8px;font-size:13px}</style></head>
+<body><main>
+  <a href="/" class="row" style="gap:10px;text-decoration:none;color:inherit"><img src="zynverix.svg" alt="" style="width:34px"><b style="font-size:18px">Zynverix POS</b></a>
+  <div class="card"><h1 style="font-size:30px;margin:0">Your download is starting…</h1>
+    <p class="muted" id="meta">Zynverix POS for Windows 10 and 11 · free for 14 days</p>
+    <p><a class="btn primary" id="dl" href="/download">Download again</a></p></div>
+  <div class="card"><h2 style="margin-top:0">Install in 3 steps</h2>
+    <div class="step"><div class="num">1</div><div><b>Keep the file</b>
+      <p>Because Zynverix POS is new, Chrome may say <i>"This file isn't commonly downloaded"</i>. That is a general warning for new software, not a problem with this file. Click <span class="mock">Download suspicious file</span> or <span class="mock">Keep</span>.
+      In Edge, click <b>…</b> next to the download, then <b>Keep</b> → <b>Show more</b> → <b>Keep anyway</b>.</p></div></div>
+    <div class="step"><div class="num">2</div><div><b>Run the installer</b>
+      <p>Open <code id="fname">Zynverix-POS-Setup.exe</code>. If Windows shows <i>"Windows protected your PC"</i>, click <b>More info</b>, then <b>Run anyway</b>. Then follow the installer and click <b>Yes</b> when Windows asks for permission.</p></div></div>
+    <div class="step"><div class="num">3</div><div><b>Set up your restaurant</b>
+      <p>Zynverix POS opens by itself. Add your restaurant name, logo and colours, create your owner login, and you're in. Other tills, tablets and phones on your WiFi open the address shown in Settings.</p></div></div>
+    <div class="warn small">Only download Zynverix POS from <b>pos.zynverix.com</b> or <b>zynverix.com</b>. Need help installing? <a href="https://wa.me/923207108081" target="_blank" rel="noopener">WhatsApp us</a> or email <a href="mailto:info@zynverix.com">info@zynverix.com</a> and we'll set it up with you.</div></div>
+  <p class="small muted center">Not on Windows? <a href="/download/zip">Download the version for Mac and Linux</a> (needs Node.js 22 or newer).</p>
+</main>
+<script>
+{
+const $ = (s) => document.querySelector(s);
+fetch('/api/site/download').then((r) => r.json()).then((d) => {
+  if (!d.windows) return;
+  $('#fname').textContent = d.windows.name;
+  $('#meta').textContent = `Zynverix POS ${d.windows.version} for Windows 10 and 11 · ${(d.windows.size / 1048576).toFixed(0)} MB · free for 14 days`;
+}).catch(() => {});
+setTimeout(() => { location.href = '/download'; }, 900);
+}
+</script></body></html>

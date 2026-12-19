@@ -50,7 +50,7 @@ async function load() {
       || '<div class="card">No license yet. <a href="/#pricing">Choose a plan</a>.</div>'}
     ${d.payments.filter((p) => p.status === 'pending' && p.gateway === 'manual').map((p) => `<div class="card" style="background:#fff8e1"><b>Waiting for your payment of ${money(p.amount)}</b> (reference ZP-${p.id}).
       <a href="/pay/manual.html?pid=${p.id}&t=${encodeURIComponent(p.token || '')}">See how to pay</a>. Your license key appears here as soon as we confirm it.</div>`).join('')}
-    <div class="card"><h3>Install Zynverix POS</h3><ol class="steps"><li>On the restaurant's Windows PC, <a href="/download">download the installer</a> and run it.</li>
+    <div class="card"><h3>Install Zynverix POS</h3><ol class="steps"><li>On the restaurant's Windows PC, <a href="/get">download the installer</a> and run it.</li>
       <li>Open <b>Zynverix POS</b> from the desktop.</li><li>Follow the setup screen and paste your license key (or go to Settings &amp; license if it's already set up).</li>
       <li>Other tills, tablets and phones open the address shown on the screen, over the same WiFi.</li></ol></div>
     <div class="card"><h3>Payments</h3><div class="scroll"><table><thead><tr><th>#</th><th>Date</th><th>Plan</th><th>Amount</th><th>Method</th><th>Status</th></tr></thead><tbody>

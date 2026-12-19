@@ -64,7 +64,7 @@ footer{background:var(--night);color:#bdb6ee;padding:40px 0}footer a{color:#fff}
   <div><span class="pill" style="background:rgba(46,230,166,.15);color:var(--mint)">Made for restaurants in Pakistan</span>
     <h1 style="margin-top:14px">Your whole restaurant, <em>one screen</em>. Even when the internet goes.</h1>
     <p>Billing and tables, kitchen screens, table QR and online orders, live rider tracking, warehouses with recipes in grams, staff salaries, PRA e-IMS invoices and a monthly profit report.</p>
-    <div class="ctas"><a class="btn mint" href="/demo/" target="_blank" rel="noopener">Try the live demo</a><a class="btn ghost" href="/download">Download for Windows · 14 days free</a><a class="btn ghost" href="#pricing">See plans</a></div>
+    <div class="ctas"><a class="btn mint" href="/demo/" target="_blank" rel="noopener">Try the live demo</a><a class="btn ghost" href="/get">Download for Windows · 14 days free</a><a class="btn ghost" href="#pricing">See plans</a></div>
     <div class="trust"><span><b>Runs on your own PC</b> · no monthly cloud bill</span><span><b>PRA e-IMS</b> built in</span><span><b>Urdu</b> menu names</span></div>
   </div>
   <img class="shot" src="img/live.webp" alt="Zynverix POS live view: today's sales, kitchen load, riders and recent activity" width="1200" height="854">
@@ -108,7 +108,7 @@ footer{background:var(--night);color:#bdb6ee;padding:40px 0}footer a{color:#fff}
 
 <footer><div class="wrap" style="display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between">
   <div><b style="color:#fff">Zynverix POS</b><div class="small">Restaurant management by Zynverix</div></div>
-  <div class="small"><a href="account.html">Customer login</a> · <a href="/download">Download</a> · <a href="#pricing">Pricing</a></div></div></footer>
+  <div class="small"><a href="account.html">Customer login</a> · <a href="/get">Download</a> · <a href="#pricing">Pricing</a></div></div></footer>
 
 <div class="modal hidden" id="signup"><form class="card" id="signForm">
   <div style="display:flex;justify-content:space-between;align-items:center"><h3 id="sTitle">Get started</h3><button type="button" class="btn" id="sClose" aria-label="Close">✕</button></div>
@@ -143,7 +143,7 @@ const draw = () => {
     ${cycle === 'yearly' ? `<div class="small muted">${money(Math.round(p.yearly_price / 12))} a month, billed yearly</div>` : ''}
     <ul class="ticks">${p.highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>
     ${site.sales_open ? `<button class="btn ${p.code === 'growth' ? 'primary' : ''}" data-p="${p.code}">Choose ${esc(p.name)}</button>`
-      : `<a class="btn ${p.code === 'growth' ? 'primary' : ''}" href="/download">Start 14-day free trial</a>`}</div>`).join('')
+      : `<a class="btn ${p.code === 'growth' ? 'primary' : ''}" href="/get">Start 14-day free trial</a>`}</div>`).join('')
     + (site.sales_open ? '' : `<p class="small muted" style="grid-column:1/-1">Online buying opens soon. To buy now, email <a href="mailto:${esc(site.contact)}">${esc(site.contact)}</a>.</p>`);
   document.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => open(b.dataset.p)));
 };
