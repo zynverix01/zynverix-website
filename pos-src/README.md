@@ -3,10 +3,14 @@
 Restaurant management system with a point of sale inside. It runs on one PC in the restaurant; every other till, tablet and phone opens it over the restaurant WiFi. Bills, kitchen tickets and stock keep working when the internet is down. The internet is only needed for online orders from outside, rider tracking maps, PRA cloud invoices and license renewals.
 
 ## Install (restaurant PC)
-1. Install **Node.js 22.13 or newer** from https://nodejs.org.
-2. Unzip this folder, then double-click **start-zynverix.bat** (Windows). On Mac/Linux: `npm install --omit=dev` then `npm start`.
-3. The browser opens http://localhost:4000 with the **setup screen**: restaurant name, item code prefix, owner login and PIN, and the license key from your Zynverix account. Leave the key empty to start a **14-day free trial** with every feature on.
-4. Other devices on the same WiFi open `http://<this-PC's-IP>:4000` (the PC's IP is shown in Windows under WiFi → Properties).
+**Windows (recommended):** download the installer from https://pos.zynverix.com/download and run it. It installs everything (Node.js is included), adds a **Zynverix POS** icon to the desktop and the Start menu, starts by itself when Windows starts, and opens Windows Firewall for port 4000 so tills, tablets and phones on the WiFi can connect. Data is kept in `C:\ProgramData\Zynverix POS` and survives updates and uninstalling. To update, run a newer installer over the old one.
+
+**Other systems / developers:** install Node.js 22.13+, then `npm install --omit=dev` and `npm start` (or double-click `start-zynverix.bat` on Windows).
+
+The first start opens the **setup screen**: restaurant name, item code prefix, owner login and PIN, and the license key from your Zynverix account. Leave the key empty for a **14-day free trial** with every feature on.
+Other devices on the same WiFi open `http://<this-PC's-IP>:4000`.
+
+Building the installer (Linux): `sh windows/build.sh` (needs NSIS `makensis`, Python with Pillow and Playwright). Output: `dist/Zynverix-POS-Setup-<version>.exe`.
 
 Data lives in the `data` folder next to the app (one SQLite file). Back it up regularly; copy it to move to a new PC.
 

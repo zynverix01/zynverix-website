@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Zynverix POS</title>
+<meta name="theme-color" content="#17123a">
 <link rel="icon" href="zynverix.svg">
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -11,18 +12,49 @@
 
 <!-- LOGIN -->
 <section id="setupView" class="login-wrap hidden">
-  <form id="setupForm" class="login-card wide">
-    <div class="row"><img src="zynverix.svg" alt="" style="width:44px"><div><b style="font-size:20px">Welcome to Zynverix POS</b><div class="muted">Set up your restaurant in one minute</div></div></div>
-    <label>Restaurant name<input name="restaurant_name" required></label>
-    <label>Address<input name="address"></label><label>Phone<input name="phone"></label>
-    <label>Short code for menu items (2 to 5 letters)<input name="code_prefix" maxlength="5" placeholder="e.g. SR"></label>
-    <hr><b>Owner login</b>
-    <label>Your name<input name="owner_name" required></label><label>Username<input name="username" required autocomplete="username"></label>
-    <label>Password (at least 6)<input name="password" type="password" required autocomplete="new-password"></label>
-    <label>Manager PIN for approvals (4 to 6 digits)<input name="pin" inputmode="numeric" maxlength="6"></label>
-    <hr><b>License</b>
-    <label>License key from Zynverix (leave empty to start the 14-day free trial)<textarea name="license_key" rows="2" placeholder="ZYN1.…"></textarea></label>
-    <button class="btn primary block">Finish setup</button><div class="err" id="setupErr"></div>
+  <form id="setupForm" class="login-card wizard" novalidate>
+    <div class="wz-head"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:19px">Set up your restaurant</b><div class="muted">Four short steps, then your own dashboard opens</div></div></div>
+    <ol class="wz-steps"><li class="on">Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li><li>Finish</li></ol>
+    <div class="wz-body">
+      <div class="wz-pane" data-step="0">
+        <h3>Tell us about your restaurant</h3>
+        <label>Restaurant name *<input name="restaurant_name" required placeholder="e.g. Lahori Grill"></label>
+        <label>Address<input name="address" placeholder="Shown on receipts"></label>
+        <label>Phone<input name="phone" inputmode="tel" placeholder="Shown on receipts and to online customers"></label>
+        <label>Short code for menu items (2 to 5 letters)<input name="code_prefix" maxlength="5" placeholder="e.g. LG"></label>
+      </div>
+      <div class="wz-pane hidden" data-step="1">
+        <h3>Make it yours</h3>
+        <div class="wz-brand">
+          <div>
+            <div class="lbl">Logo</div>
+            <div class="wz-logo"><img id="wzLogoImg" src="zynverix.svg" alt=""><div><label class="btn small" style="display:inline-block">Upload logo<input type="file" id="wzLogoFile" accept="image/*" hidden></label>
+              <button type="button" class="btn small ghost" id="wzLogoClear">Remove</button><div class="muted small">PNG or JPG. Square works best.</div></div></div>
+            <div class="lbl" style="margin-top:14px">Colour scheme</div>
+            <div class="presets" id="wzPresets"></div>
+            <details class="wz-custom"><summary>Pick my own colours</summary>
+              <div class="colors"><label>Main colour<input type="color" data-c="primary"></label><label>Side menu<input type="color" data-c="sidebar"></label>
+              <label>Highlight<input type="color" data-c="highlight"></label><label>Accent<input type="color" data-c="accent"></label></div>
+              <button type="button" class="btn small" id="wzFromLogo">Take colours from my logo</button></details>
+          </div>
+          <div class="wz-preview" id="wzPreview" aria-label="Preview of your dashboard"></div>
+        </div>
+      </div>
+      <div class="wz-pane hidden" data-step="2">
+        <h3>Your owner login</h3>
+        <label>Your name *<input name="owner_name" required placeholder="e.g. Ahmed Khan"></label>
+        <label>Username *<input name="username" required autocomplete="username" placeholder="e.g. ahmed"></label>
+        <label>Password * (at least 6)<input name="password" type="password" required autocomplete="new-password"></label>
+        <label>Manager PIN for approvals (4 to 6 digits)<input name="pin" inputmode="numeric" maxlength="6" placeholder="Used to approve refunds and discounts"></label>
+      </div>
+      <div class="wz-pane hidden" data-step="3">
+        <h3>Almost done</h3>
+        <div class="wz-summary" id="wzSummary"></div>
+        <label>License key from Zynverix (leave empty to start the 14-day free trial)<textarea name="license_key" rows="2" placeholder="ZYN1.…"></textarea></label>
+      </div>
+    </div>
+    <div class="err" id="setupErr"></div>
+    <div class="wz-nav"><button type="button" class="btn" id="wzBack">Back</button><button type="button" class="btn primary" id="wzNext">Next</button><button class="btn primary hidden" id="wzFinish">Open my dashboard</button></div>
   </form>
 </section>
 
@@ -42,8 +74,9 @@
 <!-- APP -->
 <section id="appView" class="app hidden">
   <aside class="side">
-    <div class="brand"><img src="zynverix.svg" alt="" id="brandLogo"><div><span id="brandName">Restaurant</span><small>Zynverix POS</small></div></div>
+    <div class="brand"><img src="zynverix.svg" alt="" id="brandLogo"><div><span id="brandName">Restaurant</span><small id="brandSub"></small></div></div>
     <nav id="nav"></nav>
+    <div class="powered">Powered by Zynverix POS</div>
     <div class="who">
       <div><b id="whoName"></b> <span id="whoRole" class="pill"></span></div>
       <div class="who-btns"><button class="btn small" id="btnPw">Password</button><button class="btn small" id="btnLogout">Log out</button></div>

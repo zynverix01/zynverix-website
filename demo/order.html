@@ -221,8 +221,13 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin:24px}
     // no automatic admin account: the first-run setup wizard creates the owner (POST /api/public/setup)
 
     // ---------------------------------------------------------------- helpers
+    // restaurant brand colours (the owner picks them in the setup wizard or Settings > Branding)
+    const HEX = /^#[0-9a-f]{6}$/i;
+    const checkTheme = (b) => { for (const k of ['theme_primary', 'theme_sidebar', 'theme_highlight', 'theme_accent']) if (b[k] !== undefined && !HEX.test(String(b[k]))) fail('Colours must look like #1f3fa6'); };
+    const themeOf = (s) => ({ primary: s.theme_primary, sidebar: s.theme_sidebar, highlight: s.theme_highlight, accent: s.theme_accent });
     const SETTING_DEFAULTS = {
-      restaurant_name: 'My Restaurant', address: '', code_prefix: 'ITM', logo: '', phone: '', table_count: 10, tax_percent: 0,
+      restaurant_name: 'My Restaurant', address: '', code_prefix: 'ITM', logo: '', phone: '',
+      theme_preset: 'zynverix', theme_primary: '#4b2fe0', theme_sidebar: '#17123a', theme_highlight: '#2ee6a6', theme_accent: '#ff7a45', branding_set: '0', table_count: 10, tax_percent: 0,
       delivery_charges: 0, currency: 'Rs', receipt_footer: 'Thank you! Please visit again.', cashier_discount_pct: 10, kds_late_min: 15, qr_ordering_on: '1', online_ordering_on: '0', public_url: '', tax_percent_card: '',
       pra_enabled: '0', pra_mode: 'device', pra_env: 'sandbox', pra_pos_id: '', pra_token: '', pra_pct_code: '',
     };
@@ -740,7 +745,10 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin:24px}
       return tx(() => {
         if (body.license_key) setLicense(body.license_key);
         else S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('trial_started', nowIso());
-        for (const k of ['restaurant_name', 'address', 'phone', 'code_prefix']) if (body[k] !== undefined)
+        if (body.logo && String(body.logo).length > 400000) fail('Logo is too big. Use a picture under 300 KB.');
+        checkTheme(body);
+        if (body.logo || body.theme_primary) body.branding_set = '1';
+        for (const k of ['restaurant_name', 'address', 'phone', 'code_prefix', 'logo', 'theme_preset', 'theme_primary', 'theme_sidebar', 'theme_highlight', 'theme_accent', 'branding_set']) if (body[k] !== undefined)
           S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(body[k]).trim());
         const id = Number(S('INSERT INTO users(username, full_name, password_hash, role, pin_hash) VALUES (?,?,?,?,?)')
           .run(username, str(body.owner_name) || 'Owner', opts.hashPassword(String(body.password)), 'admin', body.pin ? opts.hashPassword(validPin(body.pin)) : null).lastInsertRowid);
@@ -748,7 +756,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin:24px}
         return { ok: true, license: licenseState() };
       });
     });
-    R('GET', '/api/public/branding', null, () => { const s = settings(); return { restaurant_name: s.restaurant_name, logo: s.logo || null, license: (({ status, plan_name, days_left }) => ({ status, plan_name, days_left }))(licenseState()) }; });
+    R('GET', '/api/public/branding', null, () => { const s = settings(); return { restaurant_name: s.restaurant_name, logo: s.logo || null, theme: themeOf(s), license: (({ status, plan_name, days_left }) => ({ status, plan_name, days_left }))(licenseState()) }; });
     R('GET', '/api/license', ALL, () => ({ ...licenseState(), portal_url: opts.portalUrl || 'https://pos.zynverix.com' }));
     R('POST', '/api/license', ADMIN, ({ me, body }) => {
       let p;
@@ -779,6 +787,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin:24px}
     R('PUT', '/api/settings', ADMIN, ({ me, body }) => {
       if (body.table_count !== undefined) { const lim = Number(licenseState().limits.tables || 0); if (lim && Number(body.table_count) > lim) fail(`Your plan allows ${lim} tables. Upgrade to add more.`, 402, 'PLAN_LIMIT'); }
       if (body.logo && String(body.logo).length > 400000) fail('Logo is too big. Use a picture under 300 KB.');
+      checkTheme(body);
       audit(me, 'settings_changed', 'settings', null, { ...body, logo: body.logo ? '(image)' : undefined });
       for (const k of Object.keys(SETTING_DEFAULTS)) if (body[k] !== undefined)
         S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(body[k]));
@@ -1396,7 +1405,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin:24px}
       if (!qr && !online) fail('Online ordering is not open at this restaurant right now.', 403, 'CLOSED');
       const table = q('t') ? Number(q('t')) : null;
       if (table && (!qr || q('k') !== tableKey(table))) fail('This table QR code is not valid. Ask the staff for help.', 403);
-      return { restaurant: s.restaurant_name, address: s.address, phone: s.phone, logo: s.logo || null, currency: s.currency, tax_percent: s.tax_percent,
+      return { restaurant: s.restaurant_name, address: s.address, phone: s.phone, logo: s.logo || null, theme: themeOf(s), currency: s.currency, tax_percent: s.tax_percent,
         delivery_charges: s.delivery_charges, table, modes: table ? ['table'] : [...(online ? ['takeaway', 'delivery'] : [])],
         items: S(`SELECT id, code, name, name_ur, category, price, modifiers, sold_out FROM items WHERE active=1 ORDER BY category, name`).all()
           .map((i) => ({ ...i, modifiers: i.modifiers ? JSON.parse(i.modifiers) : [] })) };
@@ -1440,7 +1449,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin:24px}
       return { order_id: o.id, token_no: o.token_no, type: o.order_type, table_no: o.table_no, status: o.status, rejected: o.status === 'rejected', reject_reason: o.reject_reason,
         steps, items: S(`SELECT item_name, qty, modifiers, line_total FROM order_items WHERE order_id=? AND status='active'`).all(o.id).map((l) => ({ ...l, modifiers: l.modifiers ? JSON.parse(l.modifiers) : [] })),
         total: o.total, delivery_charges: o.delivery_charges, created_at: o.created_at, rider, customer: o.customer_lat ? { lat: o.customer_lat, lng: o.customer_lng } : null,
-        restaurant: settings().restaurant_name, restaurant_phone: settings().phone };
+        restaurant: settings().restaurant_name, restaurant_phone: settings().phone, logo: settings().logo || null, theme: themeOf(settings()) };
     }
     R('GET', '/api/public/track/:token', null, ({ p }) => {
       const o = S('SELECT * FROM orders WHERE public_token=?').get(String(p.token)); if (!o) fail('Order not found', 404);
@@ -1914,6 +1923,8 @@ async function load() {
   document.title = 'Order · ' + M.restaurant;
   $('#rname').textContent = M.restaurant; $('#rsub').textContent = table ? `Table ${table} · order from your phone, we bring it to you` : (M.address || '');
   if (M.logo) { $('#logo').src = M.logo; $('#logo').classList.remove('hidden'); }
+  if (M.theme && /^#[0-9a-f]{6}$/i.test(M.theme.primary)) document.documentElement.style.setProperty('--brand', M.theme.primary);
+  if (M.restaurant) document.title = M.restaurant + ' · order online';
   if (!table) { mode = store.get('mode') || M.modes[0]; $('#modes').innerHTML = M.modes.map((m) => `<button data-m="${m}" class="${m === mode ? 'on' : ''}">${m === 'delivery' ? 'Delivery' : 'Takeaway / pickup'}</button>`).join(''); $('#modes').classList.remove('hidden');
     $$('#modes button').forEach((b) => (b.onclick = () => { mode = b.dataset.m; store.set('mode', mode); $$('#modes button').forEach((x) => x.classList.toggle('on', x === b)); draw(); })); }
   cart = store.get('cart' + (table || '')) || [];

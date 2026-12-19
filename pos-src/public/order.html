@@ -68,6 +68,8 @@ async function load() {
   document.title = 'Order · ' + M.restaurant;
   $('#rname').textContent = M.restaurant; $('#rsub').textContent = table ? `Table ${table} · order from your phone, we bring it to you` : (M.address || '');
   if (M.logo) { $('#logo').src = M.logo; $('#logo').classList.remove('hidden'); }
+  if (M.theme && /^#[0-9a-f]{6}$/i.test(M.theme.primary)) document.documentElement.style.setProperty('--brand', M.theme.primary);
+  if (M.restaurant) document.title = M.restaurant + ' · order online';
   if (!table) { mode = store.get('mode') || M.modes[0]; $('#modes').innerHTML = M.modes.map((m) => `<button data-m="${m}" class="${m === mode ? 'on' : ''}">${m === 'delivery' ? 'Delivery' : 'Takeaway / pickup'}</button>`).join(''); $('#modes').classList.remove('hidden');
     $$('#modes button').forEach((b) => (b.onclick = () => { mode = b.dataset.m; store.set('mode', mode); $$('#modes button').forEach((x) => x.classList.toggle('on', x === b)); draw(); })); }
   cart = store.get('cart' + (table || '')) || [];

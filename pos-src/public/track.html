@@ -51,6 +51,7 @@ async function tick() {
   catch (e) { $('#title').textContent = 'Order not found'; $('#sub').textContent = e.message || ''; return; }
   document.title = 'Order · ' + d.restaurant;
   $('#rname').textContent = d.restaurant;
+  if (d.theme && /^#[0-9a-f]{6}$/i.test(d.theme.primary)) document.documentElement.style.setProperty('--brand', d.theme.primary);
   $('#title').innerHTML = d.token_no ? `Token <span class="big">${d.token_no}</span>` : d.table_no ? `Table ${d.table_no}` : `Order #${d.order_id}`;
   $('#sub').textContent = `${d.type === 'delivery' ? 'Delivery' : d.type === 'takeaway' ? 'Takeaway' : 'Dine-in'} · placed ${d.created_at.slice(11, 16)} · ${money(d.total)}`;
   if (d.rejected) { $('#statusCard').className = 'card bad'; $('#steps').innerHTML = `<b>Sorry, the restaurant could not take this order.</b><div>${esc(d.reject_reason || '')}</div>`; }

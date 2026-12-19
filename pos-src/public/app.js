@@ -96,6 +96,70 @@ $('#btnPw').onclick = guard(async () => {
   await api('POST', '/api/me/password', { old_password: r.o, new_password: r.n }); toast('Password changed');
 });
 
+// ---------------- restaurant branding: logo, name and colour scheme ----------------
+const PRESETS = [
+  { id: 'zynverix', name: 'Zynverix purple', primary: '#4b2fe0', sidebar: '#17123a', highlight: '#2ee6a6', accent: '#ff7a45' },
+  { id: 'crimson', name: 'Fast food red', primary: '#d32f2f', sidebar: '#2a0d0d', highlight: '#ffc107', accent: '#ff7043' },
+  { id: 'royal', name: 'Royal blue', primary: '#1f4fd1', sidebar: '#0f1d4d', highlight: '#f7d117', accent: '#f26a1b' },
+  { id: 'emerald', name: 'Emerald green', primary: '#0f8a5f', sidebar: '#0b2b22', highlight: '#ffd54f', accent: '#ff8a3d' },
+  { id: 'saffron', name: 'Saffron orange', primary: '#e8590c', sidebar: '#1f1b18', highlight: '#ffd43b', accent: '#c2410c' },
+  { id: 'maroon', name: 'Desi maroon', primary: '#8e1b3a', sidebar: '#2b0a14', highlight: '#f0b429', accent: '#e0622b' },
+  { id: 'teal', name: 'Café teal', primary: '#0e7c86', sidebar: '#0c2a30', highlight: '#ffcf5c', accent: '#ff7b54' },
+  { id: 'gold', name: 'Black & gold', primary: '#a87b06', sidebar: '#111111', highlight: '#f4c430', accent: '#d4572a' },
+  { id: 'berry', name: 'Bakery berry', primary: '#c2185b', sidebar: '#2d0b1d', highlight: '#ffc1d6', accent: '#ff8a65' },
+];
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const rgbHex = (r) => '#' + r.map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('');
+const lum = (h) => { const c = hexRgb(h).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+const onColor = (h) => (lum(h) > 0.45 ? '#141a33' : '#ffffff');
+const shade = (h, f) => rgbHex(hexRgb(h).map((v) => (f < 0 ? v * (1 + f) : v + (255 - v) * f)));
+function applyTheme(t) {
+  if (!t || !t.primary) return;
+  const r = document.documentElement.style, darkSide = lum(t.sidebar) < 0.35;
+  r.setProperty('--blue', t.primary); r.setProperty('--blue-d', shade(t.primary, -0.25)); r.setProperty('--on-blue', onColor(t.primary));
+  r.setProperty('--navy', t.sidebar); r.setProperty('--side-ink', darkSide ? '#eef0fb' : '#141a33'); r.setProperty('--side-muted', darkSide ? 'rgba(238,240,251,.72)' : 'rgba(20,26,51,.7)');
+  r.setProperty('--side-hover', darkSide ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.06)');
+  r.setProperty('--yellow', t.highlight); r.setProperty('--on-yellow', onColor(t.highlight));
+  r.setProperty('--orange', t.accent); r.setProperty('--on-orange', onColor(t.accent));
+  r.setProperty('--tint', shade(t.primary, 0.9));
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t.sidebar;
+}
+const themeFromSettings = (s) => ({ primary: s.theme_primary, sidebar: s.theme_sidebar, highlight: s.theme_highlight, accent: s.theme_accent });
+function applyBranding(s) {
+  applyTheme(themeFromSettings(s));
+  document.title = s.restaurant_name ? `${s.restaurant_name} · POS` : 'Zynverix POS';
+  const fav = document.querySelector('link[rel=icon]'); if (fav) fav.href = s.logo || 'zynverix.svg';
+}
+// shrink an uploaded logo to at most 320 px so it stays small (receipts, screens, online menu)
+const readLogo = (file) => new Promise((res, rej) => {
+  if (!file.type.startsWith('image/')) return rej(new Error('Choose a picture file (PNG or JPG)'));
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onload = () => { const k = Math.min(1, 320 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+    const png = c.toDataURL('image/png'); res(png.length < 380000 ? png : c.toDataURL('image/jpeg', 0.85)); };
+  img.onerror = () => rej(new Error('That picture could not be read'));
+  img.src = url;
+});
+// the most common strong colour in the logo, for "take colours from my logo"
+function logoColours(src) {
+  return new Promise((res) => { const img = new Image(); img.onload = () => {
+    const c = document.createElement('canvas'); c.width = c.height = 48; const g = c.getContext('2d'); g.drawImage(img, 0, 0, 48, 48);
+    const d = g.getImageData(0, 0, 48, 48).data, bins = {};
+    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 200) continue; const [r, gg, b] = [d[i], d[i + 1], d[i + 2]], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+      if (mx - mn < 40 || mx < 50 || mn > 225) continue; const k = [r, gg, b].map((v) => Math.round(v / 32) * 32).join(','); bins[k] = (bins[k] || 0) + 1; }
+    const top = Object.entries(bins).sort((a, b) => b[1] - a[1])[0]; if (!top) return res(null);
+    const main = rgbHex(top[0].split(',').map(Number)), primary = lum(main) > 0.5 ? shade(main, -0.35) : main;
+    res({ primary, sidebar: shade(primary, -0.75), highlight: lum(main) > 0.4 ? main : shade(main, 0.55), accent: shade(primary, 0.25) }); };
+    img.onerror = () => res(null); img.src = src; });
+}
+function brandPreview(el, name, logo, t) {
+  el.innerHTML = `<div class="pv" style="--pv-p:${t.primary};--pv-s:${t.sidebar};--pv-h:${t.highlight};--pv-a:${t.accent};--pv-hi:${onColor(t.highlight)};--pv-si:${lum(t.sidebar) < 0.35 ? '#eef0fb' : '#141a33'};--pv-pi:${onColor(t.primary)}">
+    <div class="pv-side"><div class="pv-brand"><img src="${esc(logo || 'zynverix.svg')}" alt=""><b>${esc(name || 'Your restaurant')}</b></div>
+      <div class="pv-nav on">Dashboard</div><div class="pv-nav">Tables</div><div class="pv-nav">Kitchen</div><div class="pv-nav">Menu</div></div>
+    <div class="pv-main"><div class="pv-title">Today</div><div class="pv-tiles"><div class="pv-tile hl">Rs 48,250</div><div class="pv-tile">126 orders</div></div>
+      <div class="pv-btns"><span class="pv-btn">Pay</span><span class="pv-btn2">+ Add</span></div></div></div>`;
+}
+
 async function boot() {
   if (!state.token) return preLogin();
   try {
@@ -111,6 +175,8 @@ async function boot() {
   $('#whoRole').classList.toggle('hidden', nm.toLowerCase().includes(roleL.toLowerCase()) || roleL.toLowerCase().includes(nm.toLowerCase()));
   $('#brandName').textContent = state.settings.restaurant_name;
   $('#brandLogo').src = state.settings.logo || 'zynverix.svg';
+  $('#brandSub').textContent = state.settings.address || '';
+  applyBranding(state.settings);
   const navItems = NAV.filter(([, , roles, f]) => roles.includes(state.user.role) && hasF(f));
   const showSec = new Set(navItems.map((n) => n[4])).size > 1;
   $('#nav').innerHTML = navItems.map(([v, l, , , sec], i) => (showSec && (i === 0 || navItems[i - 1][4] !== sec) ? `<div class="navsec">${sec}</div>` : '') + `<button data-view="${v}">${l}</button>`).join('');
@@ -137,24 +203,66 @@ async function preLogin() {
   logoutLocal();
   try {
     const st = await (await fetch('/api/public/setup')).json();
-    if (st.needs_setup) { $('#loginView').classList.add('hidden'); $('#setupView').classList.remove('hidden'); return; }
+    if (st.needs_setup) { $('#loginView').classList.add('hidden'); $('#setupView').classList.remove('hidden'); wizard.go(0); return; }
     const b = await (await fetch('/api/public/branding')).json();
+    applyTheme(b.theme); if (b.restaurant_name) document.title = `${b.restaurant_name} · POS`;
     $('#lgName').textContent = b.restaurant_name || 'Zynverix POS';
     if (b.logo) $('#lgLogo').src = b.logo;
     $('#lgLic').textContent = b.license ? (b.license.status === 'trial' ? `Free trial · ${b.license.days_left} days left` : ['expired', 'revoked', 'none'].includes(b.license.status) ? 'Subscription ended: sign in as the owner to renew' : `${b.license.plan_name} plan`) : '';
   } catch {}
 }
-$('#setupForm').addEventListener('submit', async (e) => {
-  e.preventDefault(); $('#setupErr').textContent = '';
-  const b = Object.fromEntries(new FormData(e.target).entries());
-  if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin;
-  try {
-    await api('POST', '/api/public/setup', b);
-    const r = await api('POST', '/api/login', { username: b.username, password: b.password });
-    state.token = r.token; store.set('pos_token', r.token); await boot();
-    toast('Your restaurant is ready. Next: add menu items, then users.');
-  } catch (err) { $('#setupErr').textContent = err.message; }
-});
+// first-run wizard: restaurant, logo & colours, owner login, finish
+const wizard = (() => {
+  const f = $('#setupForm'), panes = $$('.wz-pane', f), dots = $$('.wz-steps li', f);
+  let step = 0, logo = '', theme = { ...PRESETS[0] }, preset = PRESETS[0].id;
+  const val = (n) => (f.elements[n].value || '').trim();
+  const preview = () => brandPreview($('#wzPreview'), val('restaurant_name'), logo, theme);
+  const drawPresets = () => { $('#wzPresets').innerHTML = PRESETS.map((p) => `<button type="button" class="preset ${p.id === preset ? 'on' : ''}" data-p="${p.id}" title="${esc(p.name)}">
+      <span style="background:${p.sidebar}"></span><span style="background:${p.primary}"></span><span style="background:${p.highlight}"></span><span style="background:${p.accent}"></span><small>${esc(p.name)}</small></button>`).join('');
+    $$('[data-p]', f).forEach((b) => (b.onclick = () => { const p = PRESETS.find((x) => x.id === b.dataset.p); preset = p.id; theme = { primary: p.primary, sidebar: p.sidebar, highlight: p.highlight, accent: p.accent }; sync(); }));
+    $$('[data-c]', f).forEach((i) => { i.value = theme[i.dataset.c]; });
+  };
+  const sync = () => { drawPresets(); preview(); applyTheme(theme); };
+  const need = { 0: ['restaurant_name'], 2: ['owner_name', 'username', 'password'] };
+  const check = () => {
+    for (const n of need[step] || []) if (!val(n)) { f.elements[n].focus(); throw new Error('Please fill in the fields marked *'); }
+    if (step === 2 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
+    if (step === 2 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
+  };
+  const go = (n) => {
+    step = Math.max(0, Math.min(3, n)); $('#setupErr').textContent = '';
+    panes.forEach((p, i) => p.classList.toggle('hidden', i !== step)); dots.forEach((d, i) => { d.classList.toggle('on', i === step); d.classList.toggle('done', i < step); });
+    $('#wzBack').classList.toggle('invisible', step === 0); $('#wzNext').classList.toggle('hidden', step === 3); $('#wzFinish').classList.toggle('hidden', step !== 3);
+    if (step === 1) sync();
+    if (step === 3) $('#wzSummary').innerHTML = `<div class="row"><img src="${esc(logo || 'zynverix.svg')}" alt="" style="width:52px;height:52px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#fff">
+      <div><b>${esc(val('restaurant_name'))}</b><div class="muted small">${esc(val('address'))}</div><div class="muted small">Owner: ${esc(val('owner_name'))} (${esc(val('username'))}) · ${esc((PRESETS.find((p) => p.id === preset) || { name: 'Custom colours' }).name)}</div></div></div>`;
+    const first = panes[step].querySelector('input'); if (first && step !== 1) setTimeout(() => first.focus(), 30);
+  };
+  $('#wzNext').onclick = () => { try { check(); go(step + 1); } catch (e) { $('#setupErr').textContent = e.message; } };
+  $('#wzBack').onclick = () => go(step - 1);
+  dots.forEach((d, i) => (d.onclick = () => { if (i < step) go(i); }));
+  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && step < 3) { e.preventDefault(); $('#wzNext').click(); } });
+  f.elements.restaurant_name.addEventListener('input', preview);
+  $('#wzLogoFile').onchange = async (e) => { const file = e.target.files[0]; if (!file) return;
+    try { logo = await readLogo(file); $('#wzLogoImg').src = logo; const t = await logoColours(logo); if (t && preset === PRESETS[0].id) { theme = t; preset = 'logo'; } sync(); } catch (err) { $('#setupErr').textContent = err.message; } };
+  $('#wzLogoClear').onclick = () => { logo = ''; $('#wzLogoImg').src = 'zynverix.svg'; sync(); };
+  $('#wzFromLogo').onclick = async () => { if (!logo) return ($('#setupErr').textContent = 'Upload your logo first'); const t = await logoColours(logo); if (t) { theme = t; preset = 'logo'; sync(); } };
+  $$('[data-c]', f).forEach((i) => (i.oninput = () => { theme[i.dataset.c] = i.value; preset = 'custom'; sync(); }));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault(); $('#setupErr').textContent = '';
+    const b = Object.fromEntries(new FormData(f).entries());
+    if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin;
+    Object.assign(b, { logo: logo || undefined, theme_preset: preset, theme_primary: theme.primary, theme_sidebar: theme.sidebar, theme_highlight: theme.highlight, theme_accent: theme.accent });
+    const btn = $('#wzFinish'); btn.disabled = true;
+    try {
+      await api('POST', '/api/public/setup', b);
+      const r = await api('POST', '/api/login', { username: b.username, password: b.password });
+      state.token = r.token; store.set('pos_token', r.token); await boot();
+      toast(`Welcome to ${b.restaurant_name}! Next: add your menu.`);
+    } catch (err) { $('#setupErr').textContent = err.message; } finally { btn.disabled = false; }
+  });
+  return { go };
+})();
 
 // ---------------- navigation ----------------
 const RENDER = {};
@@ -176,6 +284,7 @@ async function gettingStarted() {
   const users = await api('GET', '/api/users').catch(() => []);
   const L = state.license || {}, S = state.settings;
   const steps = [
+    ['Add your logo and colours', S.branding_set === '1' || !!S.logo, 'settings:brand'],
     ['Add your menu items and prices', state.items.length > 0, 'menu'],
     ['Make logins for your staff (cashier, kitchen…)', users.length > 1, 'users'],
     ['Set restaurant details, tables and receipt', !!(S.address || S.phone), 'settings'],
@@ -189,7 +298,7 @@ async function gettingStarted() {
     <div class="gsl">${steps.map(([t, ok, v]) => `<button class="gsi ${ok ? 'ok' : ''}" data-gs="${v}"><span>${ok ? '✓' : '○'}</span>${t}</button>`).join('')}</div></div>`;
 }
 document.addEventListener('click', (e) => {
-  const g = e.target.closest('[data-gs]'); if (g && $(`#nav button[data-view="${g.dataset.gs}"]`)) show(g.dataset.gs);
+  const g = e.target.closest('[data-gs]'); if (g) { const [v, t] = g.dataset.gs.split(':'); if (t) state.setTab = t; if ($(`#nav button[data-view="${v}"]`)) show(v); }
   if (e.target.closest('[data-gs-hide]')) { store.set('zyn_gs_hidden', '1'); e.target.closest('.gs').remove(); }
 });
 RENDER.dashboard = guard(async () => {
@@ -1605,7 +1714,7 @@ RENDER.settings = guard(async () => {
   const [s, lic] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/license')]);
   state.settings = s; state.license = lic;
   const tab = state.setTab || 'general', v = $('#view-settings');
-  const TABS = [['general', 'Restaurant'], ['tax', 'Taxes & PRA'], ['online', 'Online ordering & QR'], ['controls', 'Controls'], ['license', 'License & plan']];
+  const TABS = [['general', 'Restaurant'], ['brand', 'Logo & colours'], ['tax', 'Taxes & PRA'], ['online', 'Online ordering & QR'], ['controls', 'Controls'], ['license', 'License & plan']];
   const f = (k, l, t = 'text', extra = '') => `<label>${l}<input name="${k}" type="${t}" value="${esc(s[k] ?? '')}" ${t === 'number' ? 'min="0" step="any"' : ''} ${extra}></label>`;
   const sel = (k, l, opts) => `<label>${l}<select name="${k}">${opts.map(([v2, t]) => `<option value="${v2}" ${String(s[k]) === String(v2) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   v.innerHTML = `<div class="row-between"><h2>Settings</h2><div class="tabs">${TABS.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div></div><div id="setBody"></div>`;
@@ -1628,6 +1737,31 @@ RENDER.settings = guard(async () => {
       await api('PUT', '/api/settings', { logo: data }); $('#brandLogo').src = data; toast('Logo saved'); RENDER.settings();
     });
     const d = $('#logoDel'); if (d) d.onclick = guard(async () => { await api('PUT', '/api/settings', { logo: '' }); $('#brandLogo').src = 'zynverix.svg'; RENDER.settings(); });
+  }
+  if (tab === 'brand') {
+    let logo = s.logo || '', theme = themeFromSettings(s), preset = s.theme_preset || 'custom';
+    body.innerHTML = `<div class="panel wz-brand">
+      <div><div class="lbl">Logo</div>
+        <div class="wz-logo"><img id="bLogo" src="${esc(logo || 'zynverix.svg')}" alt=""><div><label class="btn small" style="display:inline-block">Upload logo<input type="file" id="bLogoFile" accept="image/*" hidden></label>
+          <button type="button" class="btn small ghost" id="bLogoClear">Remove</button><div class="muted small">Shown on screens, receipts and the online menu.</div></div></div>
+        <div class="lbl" style="margin-top:14px">Colour scheme</div><div class="presets" id="bPresets"></div>
+        <div class="colors"><label>Main colour<input type="color" data-c="primary"></label><label>Side menu<input type="color" data-c="sidebar"></label>
+          <label>Highlight<input type="color" data-c="highlight"></label><label>Accent<input type="color" data-c="accent"></label></div>
+        <div class="row" style="margin-top:12px"><button class="btn" id="bFromLogo">Take colours from my logo</button><button class="btn primary" id="bSave">Save</button></div></div>
+      <div class="wz-preview" id="bPreview"></div></div>`;
+    const draw = () => { $('#bPresets').innerHTML = PRESETS.map((p) => `<button type="button" class="preset ${p.id === preset ? 'on' : ''}" data-p="${p.id}"><span style="background:${p.sidebar}"></span><span style="background:${p.primary}"></span><span style="background:${p.highlight}"></span><span style="background:${p.accent}"></span><small>${esc(p.name)}</small></button>`).join('');
+      $$('[data-p]', body).forEach((b) => (b.onclick = () => { const p = PRESETS.find((x) => x.id === b.dataset.p); preset = p.id; theme = { primary: p.primary, sidebar: p.sidebar, highlight: p.highlight, accent: p.accent }; draw(); }));
+      $$('[data-c]', body).forEach((i) => { i.value = theme[i.dataset.c]; });
+      brandPreview($('#bPreview'), s.restaurant_name, logo, theme); applyTheme(theme); };
+    $$('[data-c]', body).forEach((i) => (i.oninput = () => { theme[i.dataset.c] = i.value; preset = 'custom'; draw(); }));
+    $('#bLogoFile').onchange = guard(async (e) => { const file = e.target.files[0]; if (!file) return; logo = await readLogo(file); $('#bLogo').src = logo; draw(); });
+    $('#bLogoClear').onclick = () => { logo = ''; $('#bLogo').src = 'zynverix.svg'; draw(); };
+    $('#bFromLogo').onclick = guard(async () => { if (!logo) throw new Error('Upload your logo first'); const t = await logoColours(logo); if (!t) throw new Error('No clear colour found in the logo'); theme = t; preset = 'logo'; draw(); });
+    $('#bSave').onclick = guard(async () => {
+      state.settings = await api('PUT', '/api/settings', { logo, theme_preset: preset, theme_primary: theme.primary, theme_sidebar: theme.sidebar, theme_highlight: theme.highlight, theme_accent: theme.accent, branding_set: '1' });
+      $('#brandLogo').src = state.settings.logo || 'zynverix.svg'; applyBranding(state.settings); toast('Your look is saved');
+    });
+    draw();
   }
   if (tab === 'tax') {
     const q = hasF('pra') ? await api('GET', '/api/pra/queue') : null;
