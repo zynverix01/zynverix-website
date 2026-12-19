@@ -149,7 +149,7 @@ const draw = () => {
 };
 Promise.all([fetch('/api/plans').then((r) => r.json()), fetch('/api/site').then((r) => r.json()).catch(() => site)]).then(([d, s]) => { plans = d; site = s; draw(); });
 document.querySelectorAll('.cycle button').forEach((b) => (b.onclick = () => { cycle = b.dataset.c; document.querySelectorAll('.cycle button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
-function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get ${chosen.name}`; $('#sPlan').textContent = site.mode === 'manual' ? `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · pay by bank transfer, JazzCash or Easypaisa; your license key is ready once we confirm it` : `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · your license is ready right after payment`;
+function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get ${chosen.name}`; $('#sPlan').textContent = site.mode === 'manual' ? `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · pay with JazzCash (details on the next screen); your license key is ready once we confirm your payment` : `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · your license is ready right after payment`;
   $('#signup').classList.remove('hidden'); $('#signForm').name.focus(); }
 $('#sClose').onclick = () => $('#signup').classList.add('hidden');
 $('#signForm').onsubmit = async (e) => {

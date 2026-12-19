@@ -71,6 +71,13 @@ if (!Q('SELECT COUNT(*) c FROM admins').get().c) {
   Q('INSERT INTO admins(email, password_hash) VALUES (?,?)').run(email, hash(pw));
   console.log(process.env.ZYN_ADMIN_PASSWORD ? `Zynverix admin created -> ${email} (password from ZYN_ADMIN_PASSWORD)` : `Zynverix admin created -> ${email} / ${pw}  (change it in the admin console)`);
 }
+// payment settings can also be given as environment variables (Hostinger panel). Each is applied once when its value
+// changes, so later edits in the admin console are kept until the variable itself changes.
+for (const [env, key] of [['ZYN_PAY_MODE', 'gateway'], ['ZYN_PAY_INSTRUCTIONS', 'manual_instructions'], ['ZYN_CONTACT_WHATSAPP', 'contact_whatsapp'], ['ZYN_CONTACT_EMAIL', 'contact_email']]) {
+  const v = process.env[env]; if (v === undefined) continue;
+  const val = v.replace(/\\n/g, '\n');
+  if (getSet('env_applied_' + key, null) !== val) { setSet(key, val); setSet('env_applied_' + key, val); }
+}
 // order alerts go to the same form inbox as the zynverix.com contact form, until changed in the console
 if (!Q('SELECT 1 FROM settings WHERE key=?').get('notify_url')) setSet('notify_url', process.env.NOTIFY_URL || 'https://formspree.io/f/mwlvgqyr');
 // 'off' until you decide: plans are shown and the free trial can be downloaded, but nothing can be bought
