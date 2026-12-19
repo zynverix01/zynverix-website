@@ -6401,7 +6401,7 @@ RENDER.settings = guard(async () => {
   const [s, lic] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/license')]);
   state.settings = s; state.license = lic;
   const tab = state.setTab || 'general', v = $('#view-settings');
-  const TABS = [['general', 'Restaurant'], ['brand', 'Logo & colours'], ['tax', 'Taxes & PRA'], ['online', 'Online ordering & QR'], ['controls', 'Controls'], ['license', 'License & plan']];
+  const TABS = [['general', 'Restaurant'], ['brand', 'Name, logo & colours'], ['tax', 'Taxes & PRA'], ['online', 'Online ordering & QR'], ['controls', 'Controls'], ['license', 'License & plan']];
   const f = (k, l, t = 'text', extra = '') => `<label>${l}<input name="${k}" type="${t}" value="${esc(s[k] ?? '')}" ${t === 'number' ? 'min="0" step="any"' : ''} ${extra}></label>`;
   const sel = (k, l, opts) => `<label>${l}<select name="${k}">${opts.map(([v2, t]) => `<option value="${v2}" ${String(s[k]) === String(v2) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   v.innerHTML = `<div class="row-between"><h2>Settings</h2><div class="tabs">${TABS.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div></div><div id="setBody"></div>`;
@@ -6410,7 +6410,7 @@ RENDER.settings = guard(async () => {
   const form = (inner, note = '') => `<form class="settings-form" id="sf">${inner}<button class="btn primary">Save</button></form>${note}`;
   const bindForm = () => { const sf = $('#sf'); if (sf) sf.onsubmit = guard(async (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(sf).entries());
     $$('input[type=checkbox]', sf).forEach((c) => (b[c.name] = c.checked ? '1' : '0'));
-    state.settings = await api('PUT', '/api/settings', b); $('#brandName').textContent = state.settings.restaurant_name; toast('Saved'); RENDER.settings(); }); };
+    state.settings = await api('PUT', '/api/settings', b); $('#brandName').textContent = state.settings.restaurant_name; $('#brandSub').textContent = state.settings.address || ''; applyBranding(state.settings); toast('Saved'); RENDER.settings(); }); };
   if (tab === 'general') {
     body.innerHTML = `<div class="panel row"><img src="${esc(s.logo || 'zynverix.svg')}" alt="" style="width:72px;height:72px;object-fit:contain;border-radius:12px;background:#fff;border:1px solid var(--line)">
       <div><b>Your logo</b><div class="muted small">Shown on the screens, receipts, the online menu and reports. PNG or JPG under 300 KB.</div>
@@ -6428,7 +6428,9 @@ RENDER.settings = guard(async () => {
   if (tab === 'brand') {
     let logo = s.logo || '', theme = themeFromSettings(s), preset = s.theme_preset || 'custom';
     body.innerHTML = `<div class="panel wz-brand">
-      <div><div class="lbl">Logo</div>
+      <div><label class="lbl" style="display:flex;flex-direction:column;gap:6px">Restaurant name<input id="bName" value="${esc(s.restaurant_name)}" maxlength="60" placeholder="e.g. Lahori Grill"></label>
+        <label class="lbl" style="display:flex;flex-direction:column;gap:6px;margin-top:10px">Line under the name (optional)<input id="bSub" value="${esc(s.address || '')}" maxlength="80" placeholder="e.g. DHA Phase 5, Lahore"></label>
+        <div class="lbl" style="margin-top:14px">Logo</div>
         <div class="wz-logo"><img id="bLogo" src="${esc(logo || 'zynverix.svg')}" alt=""><div><label class="btn small" style="display:inline-block">Upload logo<input type="file" id="bLogoFile" accept="image/*" hidden></label>
           <button type="button" class="btn small ghost" id="bLogoClear">Remove</button><div class="muted small">Shown on screens, receipts and the online menu.</div></div></div>
         <div class="lbl" style="margin-top:14px">Colour scheme</div><div class="presets" id="bPresets"></div>
@@ -6439,14 +6441,16 @@ RENDER.settings = guard(async () => {
     const draw = () => { $('#bPresets').innerHTML = PRESETS.map((p) => `<button type="button" class="preset ${p.id === preset ? 'on' : ''}" data-p="${p.id}"><span style="background:${p.sidebar}"></span><span style="background:${p.primary}"></span><span style="background:${p.highlight}"></span><span style="background:${p.accent}"></span><small>${esc(p.name)}</small></button>`).join('');
       $$('[data-p]', body).forEach((b) => (b.onclick = () => { const p = PRESETS.find((x) => x.id === b.dataset.p); preset = p.id; theme = { primary: p.primary, sidebar: p.sidebar, highlight: p.highlight, accent: p.accent }; draw(); }));
       $$('[data-c]', body).forEach((i) => { i.value = theme[i.dataset.c]; });
-      brandPreview($('#bPreview'), s.restaurant_name, logo, theme); applyTheme(theme); };
+      brandPreview($('#bPreview'), $('#bName').value.trim() || s.restaurant_name, logo, theme); applyTheme(theme); };
+    $('#bName').oninput = () => brandPreview($('#bPreview'), $('#bName').value.trim() || 'Your restaurant', logo, theme);
     $$('[data-c]', body).forEach((i) => (i.oninput = () => { theme[i.dataset.c] = i.value; preset = 'custom'; draw(); }));
     $('#bLogoFile').onchange = guard(async (e) => { const file = e.target.files[0]; if (!file) return; logo = await readLogo(file); $('#bLogo').src = logo; draw(); });
     $('#bLogoClear').onclick = () => { logo = ''; $('#bLogo').src = 'zynverix.svg'; draw(); };
     $('#bFromLogo').onclick = guard(async () => { if (!logo) throw new Error('Upload your logo first'); const t = await logoColours(logo); if (!t) throw new Error('No clear colour found in the logo'); theme = t; preset = 'logo'; draw(); });
     $('#bSave').onclick = guard(async () => {
-      state.settings = await api('PUT', '/api/settings', { logo, theme_preset: preset, theme_primary: theme.primary, theme_sidebar: theme.sidebar, theme_highlight: theme.highlight, theme_accent: theme.accent, branding_set: '1' });
-      $('#brandLogo').src = state.settings.logo || 'zynverix.svg'; applyBranding(state.settings); toast('Your look is saved');
+      const name = $('#bName').value.trim(); if (!name) throw new Error('Enter your restaurant name');
+      state.settings = await api('PUT', '/api/settings', { restaurant_name: name, address: $('#bSub').value.trim(), logo, theme_preset: preset, theme_primary: theme.primary, theme_sidebar: theme.sidebar, theme_highlight: theme.highlight, theme_accent: theme.accent, branding_set: '1' });
+      $('#brandLogo').src = state.settings.logo || 'zynverix.svg'; $('#brandName').textContent = state.settings.restaurant_name; $('#brandSub').textContent = state.settings.address || ''; applyBranding(state.settings); toast('Your look is saved');
     });
     draw();
   }
