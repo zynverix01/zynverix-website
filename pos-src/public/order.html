@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Order online</title>
+<style>
+:root{color-scheme:light;--ink:#141a33;--muted:#6a7192;--line:#e3e6f0;--brand:#4b2fe0;--ok:#178a4c;--bg:#f6f7fb}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:96px}
+button,input,textarea{font:inherit;color:var(--ink)}
+header{background:#fff;padding:16px;display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line)}
+header img{width:52px;height:52px;border-radius:12px;object-fit:contain;background:#fff}
+header h1{font-size:20px;margin:0}header p{margin:0;color:var(--muted);font-size:14px}
+.modes{display:flex;gap:8px;padding:12px 16px}
+.modes button{flex:1;padding:12px;border-radius:12px;border:1px solid var(--line);background:#fff;font-weight:700}
+.modes button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+.cats{display:flex;gap:6px;overflow-x:auto;padding:4px 16px 10px;position:sticky;top:0;background:var(--bg);z-index:2}
+.cats a{flex:none;padding:7px 14px;border-radius:99px;background:#fff;border:1px solid var(--line);text-decoration:none;color:var(--ink);font-weight:600;font-size:14px}
+h2{font-size:18px;margin:18px 16px 8px}
+.item{background:#fff;margin:0 16px 8px;border-radius:14px;padding:12px 14px;display:flex;gap:10px;align-items:center;border:1px solid var(--line)}
+.item .nm{font-weight:700}.item .ur{font-family:"Noto Nastaliq Urdu",serif;color:var(--muted);font-size:14px}
+.item .pr{color:var(--brand);font-weight:800}
+.item .grow{flex:1}.item.off{opacity:.45}
+.add{width:44px;height:44px;border-radius:12px;border:0;background:var(--brand);color:#fff;font-size:24px;font-weight:700;cursor:pointer}
+.qty{display:flex;align-items:center;gap:6px}.qty button{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:20px;font-weight:700}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line);display:flex;gap:12px;align-items:center}
+.bar .grow{flex:1}.big{padding:14px 18px;border-radius:14px;border:0;background:var(--brand);color:#fff;font-weight:800;font-size:16px;cursor:pointer}
+.big:disabled{opacity:.4}
+.sheet{position:fixed;inset:0;background:rgba(10,10,40,.5);display:flex;align-items:flex-end;justify-content:center;z-index:9}
+.sheet>div{background:#fff;width:min(560px,100%);max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+.sheet h3{margin:0 0 10px}
+label{display:block;font-size:14px;color:var(--muted);margin:10px 0 4px}
+input,textarea{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;font-size:16px}
+.opt{display:flex;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--line);color:var(--ink);font-size:15px;margin:0}
+.opt span{flex:1}.opt input{width:22px;height:22px}
+fieldset{border:0;padding:0;margin:0 0 8px}legend{font-weight:800;padding:0}
+.line{display:flex;gap:8px;justify-content:space-between;padding:8px 0;border-bottom:1px dashed var(--line);font-size:15px}
+.err{color:#c62f2f;font-weight:600;margin-top:8px}.muted{color:var(--muted);font-size:13px}
+.center{text-align:center;padding:60px 20px}
+.hidden{display:none!important}
+footer{text-align:center;color:var(--muted);font-size:12px;margin:24px}
+</style>
+</head>
+<body>
+<header><img id="logo" alt="" class="hidden"><div><h1 id="rname">Loading menu…</h1><p id="rsub"></p></div></header>
+<div id="closed" class="center hidden"></div>
+<div id="modes" class="modes hidden"></div>
+<nav id="cats" class="cats"></nav>
+<main id="menu"></main>
+<footer>Powered by Zynverix POS</footer>
+<div class="bar hidden" id="bar"><div class="grow"><b id="barTotal"></b><div class="muted" id="barCount"></div></div><button class="big" id="viewCart">View order</button></div>
+<div id="sheet" class="sheet hidden"><div id="sheetBody"></div></div>
+<script>
+{
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const qs = new URLSearchParams(location.search), table = qs.get('t'), key = qs.get('k');
+let M = null, mode = table ? 'table' : null, cart = [];
+const money = (n) => `${M?.currency || 'Rs'} ${Number(n || 0).toLocaleString('en-PK', { maximumFractionDigits: 2 })}`;
+const store = { get: (k) => { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+async function call(method, url, body) {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong'); return d;
+}
+async function load() {
+  try { M = await call('GET', '/api/public/menu' + (table ? `?t=${encodeURIComponent(table)}&k=${encodeURIComponent(key || '')}` : '')); }
+  catch (e) { $('#rname').textContent = 'Ordering'; $('#closed').textContent = e.message; $('#closed').classList.remove('hidden'); $('#cats').classList.add('hidden'); return; }
+  document.title = 'Order · ' + M.restaurant;
+  $('#rname').textContent = M.restaurant; $('#rsub').textContent = table ? `Table ${table} · order from your phone, we bring it to you` : (M.address || '');
+  if (M.logo) { $('#logo').src = M.logo; $('#logo').classList.remove('hidden'); }
+  if (!table) { mode = store.get('mode') || M.modes[0]; $('#modes').innerHTML = M.modes.map((m) => `<button data-m="${m}" class="${m === mode ? 'on' : ''}">${m === 'delivery' ? 'Delivery' : 'Takeaway / pickup'}</button>`).join(''); $('#modes').classList.remove('hidden');
+    $$('#modes button').forEach((b) => (b.onclick = () => { mode = b.dataset.m; store.set('mode', mode); $$('#modes button').forEach((x) => x.classList.toggle('on', x === b)); draw(); })); }
+  cart = store.get('cart' + (table || '')) || [];
+  const cats = [...new Set(M.items.map((i) => i.category))];
+  $('#cats').innerHTML = cats.map((c, i) => `<a href="#c${i}">${esc(c)}</a>`).join('');
+  $('#menu').innerHTML = cats.map((c, ci) => `<h2 id="c${ci}">${esc(c)}</h2>${M.items.filter((i) => i.category === c).map((i) => `
+    <div class="item ${i.sold_out ? 'off' : ''}"><div class="grow"><div class="nm">${esc(i.name)}</div>${i.name_ur ? `<div class="ur" dir="rtl" lang="ur">${esc(i.name_ur)}</div>` : ''}
+      <div class="pr">${i.sold_out ? 'Sold out' : money(i.price)}${i.modifiers.length ? ' <span class="muted">· choices</span>' : ''}</div></div>
+      ${i.sold_out ? '' : `<button class="add" data-id="${i.id}" aria-label="Add ${esc(i.name)}">+</button>`}</div>`).join('')}`).join('');
+  $$('.add').forEach((b) => (b.onclick = () => add(Number(b.dataset.id))));
+  draw();
+}
+const save = () => store.set('cart' + (table || ''), cart);
+function totals() {
+  const sub = cart.reduce((a, l) => a + l.price * l.qty, 0), tax = Math.round(sub * (M.tax_percent || 0)) / 100, dc = mode === 'delivery' ? M.delivery_charges || 0 : 0;
+  return { sub, tax, dc, total: sub + tax + dc };
+}
+function draw() {
+  const n = cart.reduce((a, l) => a + l.qty, 0);
+  $('#bar').classList.toggle('hidden', !n);
+  $('#barTotal').textContent = money(totals().total); $('#barCount').textContent = `${n} item${n === 1 ? '' : 's'}`;
+}
+function sheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').classList.remove('hidden'); }
+const close = () => $('#sheet').classList.add('hidden');
+$('#sheet').onclick = (e) => { if (e.target.id === 'sheet') close(); };
+function add(id) {
+  const it = M.items.find((i) => i.id === id);
+  if (!it.modifiers.length) { const l = cart.find((x) => x.item_id === id && !x.modifiers.length && !x.note); if (l) l.qty++; else cart.push({ item_id: id, name: it.name, price: it.price, qty: 1, modifiers: [], note: '' }); save(); draw(); return; }
+  sheet(`<h3>${esc(it.name)}</h3>${it.modifiers.map((g, gi) => `<fieldset><legend>${esc(g.name)}${g.required ? ' <span class="muted">(choose ' + (g.max === 1 ? 'one' : 'at least one') + ')</span>' : ''}</legend>
+    ${g.options.map((o, oi) => `<label class="opt"><input type="${g.max === 1 ? 'radio' : 'checkbox'}" name="g${gi}" value="${oi}"><span>${esc(o.name)}</span><b>${o.price ? '+' + money(o.price) : ''}</b></label>`).join('')}</fieldset>`).join('')}
+    <label>Anything to tell the kitchen?<input id="onote" placeholder="e.g. less spicy"></label><div class="err" id="oerr"></div>
+    <div style="display:flex;gap:10px;margin-top:14px"><button class="big" style="background:#eee;color:#222" id="ocancel">Back</button><button class="big" style="flex:1" id="oadd">Add · <span id="oprice">${money(it.price)}</span></button></div>`);
+  const pick = () => { const mods = []; it.modifiers.forEach((g, gi) => $$(`[name=g${gi}]:checked`).forEach((x) => mods.push({ group: g.name, name: g.options[x.value].name, price: g.options[x.value].price }))); return mods; };
+  $('#sheetBody').onchange = () => { $('#oprice').textContent = money(it.price + pick().reduce((a, m) => a + m.price, 0)); it.modifiers.forEach((g, gi) => { if (g.max > 1) { const n = $$(`[name=g${gi}]:checked`).length; $$(`[name=g${gi}]:not(:checked)`).forEach((x) => (x.disabled = n >= g.max)); } }); };
+  $('#ocancel').onclick = close;
+  $('#oadd').onclick = () => {
+    const miss = it.modifiers.find((g, gi) => g.required && !$$(`[name=g${gi}]:checked`).length);
+    if (miss) { $('#oerr').textContent = 'Please choose ' + miss.name; return; }
+    const mods = pick(); cart.push({ item_id: id, name: it.name, price: it.price + mods.reduce((a, m) => a + m.price, 0), qty: 1, modifiers: mods, note: $('#onote').value.trim() }); save(); draw(); close();
+  };
+}
+$('#viewCart').onclick = () => {
+  const t = totals(), saved = store.get('me') || {};
+  sheet(`<h3>Your order${table ? ' · table ' + esc(table) : ''}</h3>
+    ${cart.map((l, i) => `<div class="line"><div><b>${esc(l.name)}</b>${l.modifiers.length ? `<div class="muted">${esc(l.modifiers.map((m) => m.name).join(', '))}</div>` : ''}${l.note ? `<div class="muted">“${esc(l.note)}”</div>` : ''}<div>${money(l.price)}</div></div>
+      <div class="qty"><button data-i="${i}" data-d="-1">−</button><b>${l.qty}</b><button data-i="${i}" data-d="1">+</button></div></div>`).join('')}
+    <div class="line"><span>Subtotal</span><b>${money(t.sub)}</b></div>${t.tax ? `<div class="line"><span>Tax</span><span>${money(t.tax)}</span></div>` : ''}
+    ${t.dc ? `<div class="line"><span>Delivery</span><span>${money(t.dc)}</span></div>` : ''}<div class="line"><b>Total</b><b>${money(t.total)}</b></div>
+    <p class="muted">${table ? 'Pay at the counter or to your waiter when you finish.' : 'Pay when you collect' + (mode === 'delivery' ? ' or to the rider (cash or card).' : '.')} The final bill comes from the restaurant.</p>
+    <label>Your name${table ? ' (optional)' : ''}<input id="cname" value="${esc(saved.name || '')}" autocomplete="name"></label>
+    <label>Phone${table ? ' (optional)' : ''}<input id="cphone" type="tel" value="${esc(saved.phone || '')}" autocomplete="tel" placeholder="03xx-xxxxxxx"></label>
+    ${mode === 'delivery' ? `<label>Delivery address<textarea id="caddr" rows="2" autocomplete="street-address">${esc(saved.addr || '')}</textarea></label><button class="big" style="background:#eef;color:#223;margin-top:8px" id="gps" type="button">Use my current location (helps the rider)</button><div class="muted" id="gpsinfo"></div>` : ''}
+    <label>Note for the restaurant<input id="cnote"></label><div class="err" id="cerr"></div>
+    <button class="big" style="width:100%;margin-top:14px" id="place">Place order · ${money(t.total)}</button>`);
+  $$('.qty button', $('#sheetBody')).forEach((b) => (b.onclick = () => { const l = cart[b.dataset.i]; l.qty += Number(b.dataset.d); if (l.qty <= 0) cart.splice(b.dataset.i, 1); save(); draw(); if (cart.length) $('#viewCart').onclick(); else close(); }));
+  let pos = null;
+  const g = $('#gps'); if (g) g.onclick = () => navigator.geolocation ? navigator.geolocation.getCurrentPosition((p) => { pos = { lat: p.coords.latitude, lng: p.coords.longitude }; $('#gpsinfo').textContent = 'Location added ✓'; }, () => ($('#gpsinfo').textContent = 'Could not get your location; the address is enough.')) : null;
+  $('#place').onclick = async () => {
+    const b = $('#place'); b.disabled = true; $('#cerr').textContent = '';
+    const me = { name: $('#cname').value.trim(), phone: $('#cphone').value.trim(), addr: $('#caddr')?.value.trim() || '' }; store.set('me', me);
+    try {
+      const r = await call('POST', '/api/public/orders', { mode, table_no: table ? Number(table) : undefined, table_key: key, customer_name: me.name, customer_phone: me.phone, customer_address: me.addr,
+        lat: pos?.lat, lng: pos?.lng, note: $('#cnote').value.trim(), items: cart.map((l) => ({ item_id: l.item_id, qty: l.qty, note: l.note, modifiers: l.modifiers.map((m) => ({ group: m.group, name: m.name })) })) });
+      cart = []; save();
+      location.href = (location.pathname.endsWith('.html') ? 'track.html?t=' : '/track/') + r.token + (table ? (location.pathname.endsWith('.html') ? '&' : '?') + 'back=' + encodeURIComponent(location.search) : '');
+    } catch (e) { $('#cerr').textContent = e.message; b.disabled = false; }
+  };
+};
+load();
+}
+</script>
+</body>
+</html>

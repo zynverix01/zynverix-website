@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Zynverix admin console</title>
+<link rel="stylesheet" href="site.css"><link rel="icon" href="zynverix.svg">
+<style>
+body{background:#f5f3ff}
+.app{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
+aside{background:var(--night);color:#cfc9f5;padding:16px 10px;display:flex;flex-direction:column;gap:4px}
+aside .lg{display:flex;gap:10px;align-items:center;color:#fff;font-family:Outfit,system-ui,sans-serif;font-weight:800;font-size:18px;padding:4px 8px 16px}aside .lg img{width:30px}
+aside button{background:none;border:0;color:#cfc9f5;text-align:left;padding:10px 12px;border-radius:10px;font-weight:700;cursor:pointer}
+aside button.on,aside button:hover{background:#2a2266;color:#fff}
+@media (max-width:760px){.app{grid-template-columns:1fr}aside{flex-direction:row;overflow-x:auto}aside .lg{display:none}aside button{flex:none}}
+main{padding:24px;display:flex;flex-direction:column;gap:16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.tile{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px}.tile .k{font-size:13px;color:var(--muted)}.tile .v{font-family:Outfit,system-ui,sans-serif;font-size:28px;font-weight:800}
+.tile.hl{background:var(--brand);color:#fff;border-color:var(--brand)}.tile.hl .k{color:#d9d2ff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;align-items:end}
+td .btn{padding:6px 10px;min-height:32px;font-size:13px}
+.feats{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px}.feats label{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-weight:500}
+.feats input{width:auto}
+</style></head>
+<body>
+<div id="loginBox" style="min-height:100vh;display:grid;place-items:center" class="hidden"><form class="card" id="login" style="width:min(400px,92vw);display:flex;flex-direction:column;gap:12px">
+  <div class="row"><img src="zynverix.svg" alt="" style="width:36px"><h2>Zynverix admin</h2></div>
+  <label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+  <button class="btn primary">Log in</button><div class="err" id="lErr"></div></form></div>
+<div class="app hidden" id="app"><aside><div class="lg"><img src="zynverix.svg" alt="">Console</div>
+  <button data-v="overview" class="on">Overview</button><button data-v="licenses">Licenses</button><button data-v="customers">Customers</button><button data-v="payments">Payments</button>
+  <button data-v="plans">Plans & prices</button><button data-v="settings">Payment gateway</button><button id="out">Log out</button></aside><main id="main"></main></div>
+<div class="toast" id="toast"></div>
+<script>
+{
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => 'Rs ' + Number(n || 0).toLocaleString('en-PK');
+const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
+const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2600); };
+async function api(url, method = 'GET', body) { const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (ls.get('zyn_admin') || '') }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json(); if (r.status === 401) { showLogin(); throw new Error('Please log in'); } if (!r.ok) throw new Error(d.error); return d; }
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+const FEATS = { pos: 'Billing & tables', kds: 'Kitchen screens', takeaway_delivery: 'Takeaway & delivery', qr_ordering: 'Table QR', online_ordering: 'Online ordering', tracking: 'Customer tracking',
+  riders: 'Rider GPS', live_dashboard: 'Live view', inventory: 'Warehouses & recipes', staff: 'Staff & salaries', expenses: 'Expenses', cash: 'Cash closing', monthly_report: 'Monthly report', audit: 'Audit log', pra: 'PRA e-IMS' };
+const left = (iso) => Math.ceil((Date.parse(iso) - Date.now()) / 864e5);
+const stPill = (l) => l.status === 'revoked' ? '<span class="pill bad">revoked</span>' : left(l.expires_at) < 0 ? '<span class="pill bad">expired</span>' : left(l.expires_at) <= 14 ? `<span class="pill warn">${left(l.expires_at)} days</span>` : '<span class="pill ok">active</span>';
+function showLogin() { $('#app').classList.add('hidden'); $('#loginBox').classList.remove('hidden'); }
+$('#login').onsubmit = async (e) => { e.preventDefault(); try { const r = await api('/api/admin/login', 'POST', Object.fromEntries(new FormData(e.target).entries())); ls.set('zyn_admin', r.token); start(); } catch (err) { $('#lErr').textContent = err.message; } };
+$('#out').onclick = () => { ls.set('zyn_admin', null); showLogin(); };
+$$('aside [data-v]').forEach((b) => (b.onclick = () => { $$('aside [data-v]').forEach((x) => x.classList.toggle('on', x === b)); V[b.dataset.v](); }));
+const tile = (k, v, c = '') => `<div class="tile ${c}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+const V = {};
+V.overview = guard(async () => {
+  const d = await api('/api/admin/overview');
+  $('#main').innerHTML = `<h2>Overview</h2>${d.gateway === 'off' ? '<div class="card" style="background:#eef6ff"><b>Buying is switched off.</b> Visitors see the plans and can download the free trial. Turn on Test or Safepay under Payment gateway when you are ready to sell.</div>' : ''}${d.gateway === 'test' ? '<div class="card" style="background:#fff8e1"><b>Payments are in test mode.</b> No real money is taken. Add your Safepay keys under Payment gateway to go live.</div>' : ''}
+    <div class="tiles">${tile('Monthly recurring revenue', money(d.mrr), 'hl')}${tile('Active licenses', d.active)}${tile('Customers', d.customers)}${tile('Revenue this month', money(d.revenue_month))}
+      ${tile('Payments this month', d.payments_month)}${tile('Expired', d.expired)}${tile('Revoked', d.revoked)}</div>
+    <div class="row">${Object.entries(d.by_plan).map(([p, n]) => `<span class="pill">${esc(p)}: ${n}</span>`).join('')}</div>
+    <div class="grid2"><div class="card"><h3>Renewing in the next 14 days</h3><table><tbody>${d.expiring_soon.map((l) => `<tr><td>${esc(l.restaurant)}</td><td>${esc(l.plan)}</td><td>${l.expires_at.slice(0, 10)}</td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</tbody></table></div>
+      <div class="card"><h3>Latest payments</h3><table><tbody>${d.recent.map((p) => `<tr><td>${esc(p.restaurant)}</td><td>${money(p.amount)}</td><td>${esc(p.gateway)}</td><td><span class="pill ${p.status === 'paid' ? 'ok' : p.status === 'failed' ? 'bad' : 'warn'}">${p.status}</span></td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</tbody></table></div></div>
+    <div class="card"><h3>Activity</h3>${d.events.map((e) => `<div class="small"><span class="muted">${e.at}</span> <b>${esc(e.action.replace(/_/g, ' '))}</b> ${esc(e.ref || '')} <span class="muted">${esc(e.who || '')}</span></div>`).join('')}</div>`;
+});
+V.licenses = guard(async () => {
+  const [rows, plans] = await Promise.all([api('/api/admin/licenses'), api('/api/admin/plans')]);
+  $('#main').innerHTML = `<h2>Licenses</h2>
+    <form class="card form" id="issue"><b style="grid-column:1/-1">Issue a license by hand (bank transfer, cash, free pilot)</b>
+      <label>Restaurant<input name="restaurant" required></label><label>Customer email<input name="email" type="email" required></label><label>Phone<input name="phone"></label>
+      <label>Plan<select name="plan">${plans.map((p) => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select></label><label>Months<input name="months" type="number" min="1" max="36" value="1"></label>
+      <label>Amount received (Rs)<input name="amount" type="number" min="0" value="0"></label><label>Note<input name="note" placeholder="e.g. paid by bank transfer"></label><button class="btn primary">Issue license</button></form>
+    <div class="card scroll"><table><thead><tr><th>License</th><th>Restaurant</th><th>Customer</th><th>Plan</th><th>Valid until</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    ${rows.map((l) => `<tr data-id="${esc(l.id)}"><td><b>${esc(l.id)}</b><div class="muted small">${esc(l.note || '')}</div></td><td>${esc(l.restaurant)}</td><td>${esc(l.email)}<div class="muted small">${esc(l.phone || '')}</div></td>
+      <td><select data-a="plan">${plans.map((p) => `<option value="${p.code}" ${p.code === l.plan ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select><div class="muted small">${l.cycle}</div></td>
+      <td>${l.expires_at.slice(0, 10)}</td><td>${stPill(l)}</td>
+      <td class="row"><button class="btn" data-a="extend">+ Days</button><button class="btn" data-a="key">Key</button>${l.status === 'revoked' ? '<button class="btn" data-a="restore">Restore</button>' : '<button class="btn" data-a="revoke">Revoke</button>'}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No licenses yet</td></tr>'}</tbody></table></div>`;
+  $('#issue').onsubmit = guard(async (e) => { e.preventDefault(); const l = await api('/api/admin/licenses', 'POST', Object.fromEntries(new FormData(e.target).entries())); toast(`Issued ${l.id}`); V.licenses(); });
+  $$('tr[data-id]').forEach((tr) => {
+    const id = tr.dataset.id, l = rows.find((x) => x.id === id), act = (b) => guard(async () => { await api('/api/admin/licenses/' + id, 'PUT', b); toast('Saved · the POS gets it on its next check'); V.licenses(); })();
+    $('[data-a=plan]', tr).onchange = (e) => act({ action: 'plan', plan: e.target.value });
+    $('[data-a=extend]', tr).onclick = () => { const d = prompt('Add how many days?', '30'); if (d) act({ action: 'extend', days: d }); };
+    $('[data-a=key]', tr).onclick = () => { navigator.clipboard.writeText(l.key).then(() => toast('License key copied'), () => prompt('License key', l.key)); };
+    const rv = $('[data-a=revoke]', tr); if (rv) rv.onclick = () => confirm(`Revoke ${id}? The restaurant's POS turns read-only on its next check.`) && act({ action: 'revoke' });
+    const rs = $('[data-a=restore]', tr); if (rs) rs.onclick = () => act({ action: 'restore' });
+  });
+});
+V.customers = guard(async () => {
+  const rows = await api('/api/admin/customers');
+  $('#main').innerHTML = `<h2>Customers</h2><div class="card scroll"><table><thead><tr><th>Restaurant</th><th>Name</th><th>Email</th><th>Phone</th><th>City</th><th>Licenses</th><th>Paid</th><th>Since</th></tr></thead><tbody>
+    ${rows.map((c) => `<tr><td><b>${esc(c.restaurant)}</b></td><td>${esc(c.name)}</td><td>${esc(c.email)}</td><td>${esc(c.phone || '')}</td><td>${esc(c.city || '')}</td><td>${c.licenses}</td><td>${money(c.paid)}</td><td>${c.created_at.slice(0, 10)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">None yet</td></tr>'}</tbody></table></div>`;
+});
+V.payments = guard(async () => {
+  const rows = await api('/api/admin/payments');
+  $('#main').innerHTML = `<h2>Payments</h2><div class="card scroll"><table><thead><tr><th>#</th><th>Date</th><th>Restaurant</th><th>Plan</th><th>Amount</th><th>Gateway</th><th>Safepay tracker</th><th>License</th><th>Status</th></tr></thead><tbody>
+    ${rows.map((p) => `<tr><td>${p.id}</td><td>${(p.paid_at || p.created_at).slice(0, 16)}</td><td>${esc(p.restaurant)}<div class="muted small">${esc(p.email)}</div></td><td>${esc(p.plan)} · ${p.cycle}</td><td>${money(p.amount)}</td>
+      <td>${esc(p.gateway)}</td><td class="small">${esc(p.tracker || '')}</td><td>${esc(p.license_id || '')}</td><td><span class="pill ${p.status === 'paid' ? 'ok' : p.status === 'failed' ? 'bad' : 'warn'}">${p.status}</span></td></tr>`).join('') || '<tr><td colspan="9" class="muted">None yet</td></tr>'}</tbody></table></div>`;
+});
+V.plans = guard(async () => {
+  const plans = await api('/api/admin/plans');
+  $('#main').innerHTML = `<h2>Plans &amp; prices</h2><p class="muted">Changes apply to new purchases at once. Existing customers on a plan get its new features on their next license check.</p>
+    ${plans.map((p) => `<form class="card form" data-code="${p.code}"><b style="grid-column:1/-1;font-size:18px">${esc(p.name)} <span class="muted small">(${p.code})</span></b>
+      <label>Name<input name="name" value="${esc(p.name)}"></label><label>Tagline<input name="tagline" value="${esc(p.tagline || '')}"></label>
+      <label>Monthly price (Rs)<input name="monthly_price" type="number" value="${p.monthly_price}"></label><label>Yearly price (Rs)<input name="yearly_price" type="number" value="${p.yearly_price}"></label>
+      ${['users', 'tables', 'stations', 'locations'].map((k) => `<label>Max ${k} (0 = unlimited)<input name="lim_${k}" type="number" min="0" value="${p.limits[k] || 0}"></label>`).join('')}
+      <label style="grid-column:1/-1">Selling points (one per line)<textarea name="highlights" rows="4">${esc(p.highlights.join('\n'))}</textarea></label>
+      <div class="feats" style="grid-column:1/-1">${Object.entries(FEATS).map(([k, l]) => `<label><input type="checkbox" name="f_${k}" ${p.features.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+      <label><span>On sale</span><select name="active"><option value="1" ${p.active ? 'selected' : ''}>Yes</option><option value="0" ${p.active ? '' : 'selected'}>No</option></select></label>
+      <button class="btn primary">Save ${esc(p.name)}</button></form>`).join('')}`;
+  $$('form[data-code]').forEach((f) => (f.onsubmit = guard(async (e) => {
+    e.preventDefault(); const b = Object.fromEntries(new FormData(f).entries());
+    const limits = {}; ['users', 'tables', 'stations', 'locations'].forEach((k) => { if (Number(b['lim_' + k]) > 0) limits[k] = Number(b['lim_' + k]); });
+    await api('/api/admin/plans/' + f.dataset.code, 'PUT', { name: b.name, tagline: b.tagline, monthly_price: b.monthly_price, yearly_price: b.yearly_price, limits,
+      highlights: b.highlights.split('\n').map((s) => s.trim()).filter(Boolean), features: Object.keys(FEATS).filter((k) => b['f_' + k]), active: b.active === '1' });
+    toast('Plan saved');
+  })));
+});
+V.settings = guard(async () => {
+  const s = await api('/api/admin/settings');
+  $('#main').innerHTML = `<h2>Payment gateway</h2><form class="card form" id="gw">
+      <label>Mode<select name="gateway"><option value="off" ${s.gateway === 'off' ? 'selected' : ''}>Off (show plans, no buying yet)</option><option value="test" ${s.gateway === 'test' ? 'selected' : ''}>Test (no real money)</option><option value="safepay" ${s.gateway === 'safepay' ? 'selected' : ''}>Safepay (live card & wallet payments)</option></select></label>
+      <label>Safepay environment<select name="safepay_env"><option value="sandbox" ${s.safepay_env === 'sandbox' ? 'selected' : ''}>Sandbox</option><option value="production" ${s.safepay_env === 'production' ? 'selected' : ''}>Production</option></select></label>
+      <label>Safepay public API key<input name="safepay_api_key" value="${esc(s.safepay_api_key || '')}"></label>
+      <label>Safepay secret key ${s.safepay_secret_set ? '(saved, leave empty to keep)' : ''}<input name="safepay_secret" type="password"></label>
+      <label>Contact email shown to buyers<input name="contact_email" type="email" value="${esc(s.contact_email || '')}"></label>
+      <label style="grid-column:1/-1">This website's address (for Safepay to send customers back)<input name="site_url" value="${esc(s.site_url || '')}" placeholder="https://pos.zynverix.com"></label>
+      <button class="btn primary">Save</button></form>
+    <div class="card small"><b>Safepay setup.</b> In the Safepay merchant dashboard, set the webhook URL to <code>${esc((s.site_url || '').replace(/\/$/, ''))}/api/webhooks/safepay</code>. Payments are confirmed by asking Safepay for the payment's status before any license is issued. Try the sandbox before switching to production.</div>
+    <div class="card"><h3>License signing key</h3><p class="small muted">Licenses are signed with the private key in <code>keys/license-private.pem</code> on this server. Keep it secret and backed up: if it is lost, existing restaurants cannot receive renewed keys. Each POS carries the matching public key:</p><pre class="small" style="white-space:pre-wrap">${esc(s.public_key)}</pre></div>
+    <form class="card form" id="pw"><label>New admin password (10+ characters)<input name="password" type="password" minlength="10" autocomplete="new-password"></label><button class="btn">Change password</button></form>`;
+  $('#gw').onsubmit = guard(async (e) => { e.preventDefault(); await api('/api/admin/settings', 'PUT', Object.fromEntries(new FormData(e.target).entries())); toast('Saved'); V.settings(); });
+  $('#pw').onsubmit = guard(async (e) => { e.preventDefault(); await api('/api/admin/password', 'POST', Object.fromEntries(new FormData(e.target).entries())); toast('Password changed'); e.target.reset(); });
+});
+function start() { $('#loginBox').classList.add('hidden'); $('#app').classList.remove('hidden'); V.overview(); }
+api('/api/admin/overview').then(start).catch(showLogin);
+}
+</script></body></html>

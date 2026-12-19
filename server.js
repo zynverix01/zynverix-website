@@ -1,0 +1,321 @@
+// Zynverix POS portal: website, plans, checkout (Safepay), license issuing, customer accounts, admin console.
+// Runs on Zynverix's own server (e.g. https://pos.zynverix.com). Node.js 22.13+.
+process.removeAllListeners('warning');
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const { DatabaseSync } = require('node:sqlite');
+const license = require('./lib/license');
+
+const PORT = process.env.PORT || 5000;
+const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
+fs.mkdirSync(DATA, { recursive: true });
+// License signing key: kept with the data (outside the app folder, so redeploys never touch it).
+// Created on first start when there is none. Back it up: without it existing licenses cannot be renewed.
+const KEY_FILE = process.env.ZYN_LICENSE_KEY || (fs.existsSync(path.join(__dirname, 'keys', 'license-private.pem')) ? path.join(__dirname, 'keys', 'license-private.pem') : path.join(DATA, 'keys', 'license-private.pem'));
+if (!fs.existsSync(KEY_FILE)) {
+  const k = license.generateKeys(); fs.mkdirSync(path.dirname(KEY_FILE), { recursive: true });
+  fs.writeFileSync(KEY_FILE, k.privateKey, { mode: 0o600 }); fs.writeFileSync(KEY_FILE.replace(/private\.pem$/, 'public.pem'), k.publicKey);
+  console.log('Created a new license signing key at ' + KEY_FILE + '. Back it up.');
+}
+const PRIVATE_KEY = fs.readFileSync(KEY_FILE, 'utf8');
+const PUBLIC_KEY = crypto.createPublicKey(PRIVATE_KEY).export({ type: 'spki', format: 'pem' });
+const db = new DatabaseSync(path.join(DATA, 'portal.db'));
+db.exec(`PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS customers (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, phone TEXT, restaurant TEXT NOT NULL,
+  city TEXT, password_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS plans (code TEXT PRIMARY KEY, name TEXT NOT NULL, tagline TEXT, monthly_price INTEGER NOT NULL, yearly_price INTEGER NOT NULL,
+  features TEXT NOT NULL, limits TEXT NOT NULL, highlights TEXT, active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS licenses (id TEXT PRIMARY KEY, customer_id INTEGER NOT NULL, restaurant TEXT NOT NULL, plan TEXT NOT NULL, cycle TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active', expires_at TEXT NOT NULL, key TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT);
+CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_id INTEGER NOT NULL, license_id TEXT, plan TEXT NOT NULL, cycle TEXT NOT NULL,
+  amount INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'PKR', gateway TEXT NOT NULL, tracker TEXT, token TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), paid_at TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS admins (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, kind TEXT NOT NULL, ref_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')), who TEXT, action TEXT NOT NULL, ref TEXT, details TEXT);
+CREATE INDEX IF NOT EXISTS idx_pay_tracker ON payments(tracker);`);
+const Q = (sql) => db.prepare(sql);
+
+// ---------- helpers
+const hash = (pw) => { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex'); };
+const check = (pw, stored) => { const [s, h] = String(stored).split(':'); return !!h && crypto.timingSafeEqual(crypto.scryptSync(String(pw), s, 64), Buffer.from(h, 'hex')); };
+const tok = () => crypto.randomBytes(24).toString('hex');
+class E extends Error { constructor(m, s = 400) { super(m); this.status = s; } }
+const str = (v) => (v === undefined || v === null ? '' : String(v).trim());
+const getSet = (k, d = '') => (Q('SELECT value FROM settings WHERE key=?').get(k) || { value: d }).value;
+const setSet = (k, v) => Q('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v));
+const log = (who, action, ref, details) => Q('INSERT INTO events(who, action, ref, details) VALUES (?,?,?,?)').run(who || null, action, ref || null, details ? JSON.stringify(details) : null);
+
+// ---------- seed plans and the first admin
+const ALL = ['pos', 'kds', 'takeaway_delivery', 'qr_ordering', 'online_ordering', 'tracking', 'riders', 'live_dashboard', 'inventory', 'staff', 'expenses', 'cash', 'monthly_report', 'audit', 'pra'];
+if (!Q('SELECT COUNT(*) c FROM plans').get().c) {
+  const starter = ['pos', 'kds', 'takeaway_delivery', 'qr_ordering', 'expenses', 'cash', 'pra'];
+  const growth = [...starter, 'online_ordering', 'tracking', 'live_dashboard', 'inventory', 'staff', 'monthly_report', 'audit'];
+  const ins = Q('INSERT INTO plans(code, name, tagline, monthly_price, yearly_price, features, limits, highlights, sort) VALUES (?,?,?,?,?,?,?,?,?)');
+  ins.run('starter', 'Starter', 'For a café or small restaurant getting off paper', 2500, 25000, JSON.stringify(starter), JSON.stringify({ users: 5, tables: 20, stations: 2, locations: 3 }),
+    JSON.stringify(['Billing, tables, takeaway & delivery', 'Kitchen screen and kitchen tickets', 'Table QR ordering', 'PRA e-IMS invoices', 'Cash & card day closing', 'Up to 5 staff logins']), 1);
+  ins.run('growth', 'Growth', 'For a busy restaurant that wants control of stock and staff', 5500, 55000, JSON.stringify(growth), JSON.stringify({ users: 20, tables: 60, stations: 6, locations: 15 }),
+    JSON.stringify(['Everything in Starter', 'Warehouses, pipelines & recipes in grams', 'Online ordering + customer tracking', 'Staff salaries & monthly audit report', 'Live owner view & audit log', 'Up to 20 staff logins']), 2);
+  ins.run('pro', 'Pro', 'For large restaurants with their own delivery riders', 9000, 90000, JSON.stringify(ALL), JSON.stringify({}),
+    JSON.stringify(['Everything in Growth', 'Rider app with live GPS tracking', 'Unlimited staff, tables, kitchens & stores', 'Priority support & onboarding']), 3);
+}
+if (!Q('SELECT COUNT(*) c FROM admins').get().c) {
+  const email = process.env.ZYN_ADMIN_EMAIL || 'admin@zynverix.com';
+  const pw = process.env.ZYN_ADMIN_PASSWORD || crypto.randomBytes(6).toString('base64url');
+  Q('INSERT INTO admins(email, password_hash) VALUES (?,?)').run(email, hash(pw));
+  console.log(process.env.ZYN_ADMIN_PASSWORD ? `Zynverix admin created -> ${email} (password from ZYN_ADMIN_PASSWORD)` : `Zynverix admin created -> ${email} / ${pw}  (change it in the admin console)`);
+}
+// 'off' until you decide: plans are shown and the free trial can be downloaded, but nothing can be bought
+if (!getSet('gateway')) { setSet('gateway', 'off'); setSet('safepay_env', 'sandbox'); setSet('site_url', process.env.SITE_URL || `http://localhost:${PORT}`); }
+
+const planRow = (code) => { const p = Q('SELECT * FROM plans WHERE code=?').get(code); if (!p) throw new E('Unknown plan'); return { ...p, features: JSON.parse(p.features), limits: JSON.parse(p.limits), highlights: JSON.parse(p.highlights || '[]') }; };
+const addMonths = (iso, m) => { const d = new Date(iso); d.setUTCMonth(d.getUTCMonth() + m); return d.toISOString(); };
+// (Re)signs a license with its current plan, status and expiry. The POS downloads the new key on its next check.
+function signLicense(lid) {
+  const l = Q('SELECT l.*, c.email FROM licenses l JOIN customers c ON c.id=l.customer_id WHERE l.id=?').get(lid);
+  const p = planRow(l.plan);
+  const key = license.sign({ v: 1, lid: l.id, restaurant: l.restaurant, email: l.email, plan: p.code, plan_name: p.name, features: p.features, limits: p.limits,
+    issued_at: new Date().toISOString(), expires_at: l.expires_at, grace_days: 7 }, PRIVATE_KEY);
+  Q(`UPDATE licenses SET key=?, updated_at=datetime('now') WHERE id=?`).run(key, lid);
+  return key;
+}
+// A payment is confirmed: create the license, or extend / upgrade the existing one. Safe to call twice.
+function markPaid(pid, note) {
+  const p = Q('SELECT * FROM payments WHERE id=?').get(pid);
+  if (!p) throw new E('Payment not found', 404);
+  if (p.status === 'paid') return p.license_id;
+  const months = p.cycle === 'yearly' ? 12 : 1;
+  const c = Q('SELECT * FROM customers WHERE id=?').get(p.customer_id);
+  let lid = p.license_id;
+  db.exec('BEGIN');
+  try {
+    if (lid) {
+      const l = Q('SELECT * FROM licenses WHERE id=?').get(lid);
+      const base = Date.parse(l.expires_at) > Date.now() ? l.expires_at : new Date().toISOString();
+      Q(`UPDATE licenses SET plan=?, cycle=?, status='active', expires_at=? WHERE id=?`).run(p.plan, p.cycle, addMonths(base, months), lid);
+    } else {
+      lid = 'LIC-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+      Q(`INSERT INTO licenses(id, customer_id, restaurant, plan, cycle, expires_at, key) VALUES (?,?,?,?,?,?, '')`).run(lid, c.id, c.restaurant, p.plan, p.cycle, addMonths(new Date().toISOString(), months));
+      Q('UPDATE payments SET license_id=? WHERE id=?').run(lid, p.id);
+    }
+    signLicense(lid);
+    Q(`UPDATE payments SET status='paid', paid_at=datetime('now'), note=COALESCE(?, note) WHERE id=?`).run(note || null, p.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  log(c.email, 'payment_paid', lid, { payment: p.id, amount: p.amount, plan: p.plan, cycle: p.cycle });
+  return lid;
+}
+
+// ---------- Safepay (hosted checkout)
+let safepayClient = null;
+function safepay() {
+  const secret = getSet('safepay_secret');
+  if (!secret) throw new E('Safepay keys are not set in the admin console yet', 503);
+  if (!safepayClient || safepayClient._k !== secret + getSet('safepay_env')) {
+    safepayClient = require('@sfpy/node-core')(secret, { authType: 'secret', host: getSet('safepay_env') === 'production' ? 'https://api.getsafepay.com' : 'https://sandbox.api.getsafepay.com' });
+    safepayClient._k = secret + getSet('safepay_env');
+  }
+  return safepayClient;
+}
+async function safepayCheckoutUrl(p) {
+  const sp = safepay(), site = getSet('site_url').replace(/\/$/, '');
+  const session = await sp.payments.session.setup({ merchant_api_key: getSet('safepay_api_key'), intent: 'CYBERSOURCE', mode: 'payment', currency: 'PKR',
+    amount: p.amount * 100, metadata: { source: 'hosted', order_id: String(p.id) } });
+  const tracker = session.data.tracker.token;
+  Q('UPDATE payments SET tracker=? WHERE id=?').run(tracker, p.id);
+  const passport = await sp.client.passport.create();
+  return sp.checkout.createCheckoutUrl({ env: getSet('safepay_env') === 'production' ? 'production' : 'sandbox', tbt: passport.data, tracker, source: 'hosted', order_id: String(p.id),
+    redirect_url: `${site}/pay/return?pid=${p.id}&t=${p.token}`, cancel_url: `${site}/pay/cancel?pid=${p.id}` });
+}
+async function safepayIsPaid(tracker) {
+  const r = await safepay().reporter.payments.fetch(tracker);
+  return r?.data?.tracker?.state === 'TRACKER_ENDED';
+}
+
+// ---------- app
+const app = express();
+app.use(express.json({ limit: '200kb' }));
+const wrap = (fn) => async (req, res) => { try { const out = await fn(req, res); if (out !== undefined) res.json(out); } catch (e) { if (!e.status) console.error(e); res.status(e.status || 500).json({ error: e.status ? e.message : 'Server error' }); } };
+const authed = (kind) => (req) => {
+  const t = (req.headers.authorization || '').replace('Bearer ', '');
+  const s = t && Q('SELECT * FROM sessions WHERE token=? AND kind=?').get(t, kind);
+  if (!s) throw new E('Please log in', 401);
+  return kind === 'admin' ? Q('SELECT id, email FROM admins WHERE id=?').get(s.ref_id) : Q('SELECT * FROM customers WHERE id=?').get(s.ref_id);
+};
+const asAdmin = authed('admin'), asCustomer = authed('customer');
+const hits = new Map();
+const limit = (n) => (req, res, next) => { const k = req.ip + req.path, now = Date.now(), w = (hits.get(k) || []).filter((t) => now - t < 60000); w.push(now); hits.set(k, w); if (w.length > n) return res.status(429).json({ error: 'Too many tries. Wait a minute.' }); next(); };
+
+// public
+app.get('/api/plans', wrap(() => Q('SELECT * FROM plans WHERE active=1 ORDER BY sort').all().map((p) => ({ ...p, features: JSON.parse(p.features), limits: JSON.parse(p.limits), highlights: JSON.parse(p.highlights || '[]') }))));
+app.get('/api/site', wrap(() => ({ sales_open: getSet('gateway') !== 'off', contact: getSet('contact_email') || 'info@zynverix.com' })));
+app.post('/api/checkout', limit(10), wrap(async (req) => {
+  if (getSet('gateway') === 'off') throw new E('Online buying opens soon. Download the free 14-day trial, or contact us to buy.', 403);
+  const b = req.body || {};
+  const plan = planRow(b.plan); if (!plan.active) throw new E('That plan is not available');
+  const cycle = b.cycle === 'yearly' ? 'yearly' : 'monthly';
+  const email = str(b.email).toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new E('Enter a valid email');
+  let c = Q('SELECT * FROM customers WHERE email=?').get(email);
+  if (c) { if (!check(b.password, c.password_hash)) throw new E('This email already has an account. Enter its password, or log in first.', 401); }
+  else {
+    if (!str(b.restaurant) || !str(b.name)) throw new E('Enter your name and your restaurant name');
+    if (str(b.password).length < 8) throw new E('Choose a password of at least 8 characters');
+    c = Q('SELECT * FROM customers WHERE id=?').get(Number(Q('INSERT INTO customers(name, email, phone, restaurant, city, password_hash) VALUES (?,?,?,?,?,?)')
+      .run(str(b.name), email, str(b.phone), str(b.restaurant), str(b.city), hash(b.password)).lastInsertRowid));
+    log(email, 'signed_up', null, { restaurant: c.restaurant });
+  }
+  let lid = null;
+  if (b.license_id) { const l = Q('SELECT * FROM licenses WHERE id=? AND customer_id=?').get(str(b.license_id), c.id); if (!l) throw new E('License not found on your account'); lid = l.id; }
+  const amount = cycle === 'yearly' ? plan.yearly_price : plan.monthly_price;
+  const gateway = getSet('gateway');
+  const pid = Number(Q('INSERT INTO payments(customer_id, license_id, plan, cycle, amount, gateway, token) VALUES (?,?,?,?,?,?,?)').run(c.id, lid, plan.code, cycle, amount, gateway, tok()).lastInsertRowid);
+  const p = Q('SELECT * FROM payments WHERE id=?').get(pid);
+  const session = tok(); Q('INSERT INTO sessions(token, kind, ref_id) VALUES (?,?,?)').run(session, 'customer', c.id);
+  const redirect = gateway === 'safepay' ? await safepayCheckoutUrl(p) : `/pay/test.html?pid=${p.id}&t=${p.token}`;
+  return { redirect, session, payment_id: p.id, amount };
+}));
+// test mode: a stand-in payment page so the whole flow can be tried before Safepay keys exist
+app.get('/api/pay/:id', wrap((req) => { const p = Q('SELECT id, plan, cycle, amount, currency, status, gateway, token FROM payments WHERE id=?').get(Number(req.params.id)); if (!p || p.token !== req.query.t) throw new E('Not found', 404); delete p.token; return p; }));
+app.post('/api/pay/:id/test-confirm', wrap((req) => {
+  if (getSet('gateway') !== 'test') throw new E('Test payments are switched off', 403);
+  const p = Q('SELECT * FROM payments WHERE id=?').get(Number(req.params.id)); if (!p || p.token !== req.body.t) throw new E('Not found', 404);
+  if (req.body.result === 'fail') { Q(`UPDATE payments SET status='failed' WHERE id=?`).run(p.id); return { ok: false }; }
+  return { ok: true, license_id: markPaid(p.id, 'test payment') };
+}));
+// Safepay return + webhook: never trust the redirect alone, always ask Safepay for the tracker state
+app.get('/pay/return', wrap(async (req, res) => {
+  const p = Q('SELECT * FROM payments WHERE id=?').get(Number(req.query.pid));
+  if (!p || p.token !== req.query.t) return res.redirect('/account.html?payment=unknown');
+  const tracker = str(req.query.tracker) || p.tracker;
+  if (p.status !== 'paid' && tracker && tracker === p.tracker && await safepayIsPaid(tracker)) markPaid(p.id, 'safepay');
+  res.redirect(`/account.html?payment=${Q('SELECT status FROM payments WHERE id=?').get(p.id).status}`);
+}));
+app.get('/pay/cancel', (req, res) => res.redirect('/account.html?payment=cancelled'));
+app.post('/api/webhooks/safepay', wrap(async (req) => {
+  const tracker = str(req.body?.data?.tracker || req.body?.tracker);
+  const p = tracker && Q('SELECT * FROM payments WHERE tracker=?').get(tracker);
+  if (!p) return { ok: true };
+  if (p.status !== 'paid' && await safepayIsPaid(tracker)) markPaid(p.id, 'safepay webhook');
+  return { ok: true };
+}));
+// the POS asks this (when online) for its latest key: renewals, upgrades and cancellations arrive by themselves
+app.post('/api/licenses/check', limit(30), wrap((req) => {
+  const l = Q('SELECT * FROM licenses WHERE id=?').get(str(req.body.lid));
+  if (!l) throw new E('Unknown license', 404);
+  return { revoked: l.status === 'revoked', key: l.status === 'revoked' ? null : l.key, expires_at: l.expires_at, plan: l.plan };
+}));
+// the POS download: a prebuilt zip if one was uploaded, otherwise built from pos-src/ with this portal's public key
+let posZip = null;
+app.get('/download', (req, res) => {
+  const f = path.join(__dirname, 'downloads', 'zynverix-pos.zip');
+  if (fs.existsSync(f)) return res.download(f);
+  const src = path.join(__dirname, 'pos-src');
+  if (!fs.existsSync(src)) return res.status(404).send('The installer has not been uploaded yet.');
+  if (!posZip) posZip = require('./lib/poszip').buildPosZip(src, PUBLIC_KEY);
+  res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="zynverix-pos.zip"' }).send(posZip);
+});
+
+// customer account
+app.post('/api/account/login', limit(10), wrap((req) => {
+  const c = Q('SELECT * FROM customers WHERE email=?').get(str(req.body.email).toLowerCase());
+  if (!c || !check(req.body.password, c.password_hash)) throw new E('Wrong email or password', 401);
+  const t = tok(); Q('INSERT INTO sessions(token, kind, ref_id) VALUES (?,?,?)').run(t, 'customer', c.id); return { token: t };
+}));
+app.get('/api/account', wrap((req) => {
+  const c = asCustomer(req);
+  return { customer: { name: c.name, email: c.email, phone: c.phone, restaurant: c.restaurant },
+    licenses: Q('SELECT l.*, p.name AS plan_name FROM licenses l JOIN plans p ON p.code=l.plan WHERE customer_id=? ORDER BY created_at DESC').all(c.id),
+    payments: Q('SELECT id, license_id, plan, cycle, amount, currency, gateway, status, created_at, paid_at FROM payments WHERE customer_id=? ORDER BY id DESC').all(c.id) };
+}));
+app.post('/api/account/logout', wrap((req) => { Q('DELETE FROM sessions WHERE token=?').run((req.headers.authorization || '').replace('Bearer ', '')); return { ok: true }; }));
+
+// admin console
+app.post('/api/admin/login', limit(10), wrap((req) => {
+  const a = Q('SELECT * FROM admins WHERE email=?').get(str(req.body.email).toLowerCase());
+  if (!a || !check(req.body.password, a.password_hash)) throw new E('Wrong email or password', 401);
+  const t = tok(); Q('INSERT INTO sessions(token, kind, ref_id) VALUES (?,?,?)').run(t, 'admin', a.id); log(a.email, 'admin_login'); return { token: t };
+}));
+app.get('/api/admin/overview', wrap((req) => {
+  asAdmin(req);
+  const lic = Q(`SELECT l.*, p.monthly_price, p.yearly_price FROM licenses l JOIN plans p ON p.code=l.plan`).all();
+  const active = lic.filter((l) => l.status === 'active' && Date.parse(l.expires_at) > Date.now());
+  const mrr = active.reduce((a, l) => a + (l.cycle === 'yearly' ? l.yearly_price / 12 : l.monthly_price), 0);
+  const soon = active.filter((l) => Date.parse(l.expires_at) - Date.now() < 14 * 864e5).map((l) => ({ id: l.id, restaurant: l.restaurant, plan: l.plan, expires_at: l.expires_at }));
+  const month = new Date().toISOString().slice(0, 7);
+  const rev = Q(`SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE status='paid' AND strftime('%Y-%m', paid_at)=?`).get(month);
+  const byPlan = {}; active.forEach((l) => (byPlan[l.plan] = (byPlan[l.plan] || 0) + 1));
+  return { customers: Q('SELECT COUNT(*) c FROM customers').get().c, active: active.length, expired: lic.filter((l) => l.status === 'active' && Date.parse(l.expires_at) <= Date.now()).length,
+    revoked: lic.filter((l) => l.status === 'revoked').length, mrr: Math.round(mrr), revenue_month: rev.v, payments_month: rev.n, by_plan: byPlan, expiring_soon: soon,
+    recent: Q(`SELECT p.*, c.restaurant, c.email FROM payments p JOIN customers c ON c.id=p.customer_id ORDER BY p.id DESC LIMIT 10`).all(),
+    events: Q('SELECT * FROM events ORDER BY id DESC LIMIT 20').all(), gateway: getSet('gateway') };
+}));
+app.get('/api/admin/customers', wrap((req) => { asAdmin(req); return Q(`SELECT c.id, c.name, c.email, c.phone, c.restaurant, c.city, c.created_at, (SELECT COUNT(*) FROM licenses WHERE customer_id=c.id) licenses,
+  (SELECT COALESCE(SUM(amount),0) FROM payments WHERE customer_id=c.id AND status='paid') paid FROM customers c ORDER BY c.id DESC`).all(); }));
+app.get('/api/admin/licenses', wrap((req) => { asAdmin(req); return Q(`SELECT l.id, l.restaurant, l.plan, l.cycle, l.status, l.expires_at, l.note, l.created_at, l.updated_at, c.email, c.name, c.phone, l.key
+  FROM licenses l JOIN customers c ON c.id=l.customer_id ORDER BY l.created_at DESC`).all(); }));
+app.get('/api/admin/payments', wrap((req) => { asAdmin(req); return Q(`SELECT p.id, p.license_id, p.plan, p.cycle, p.amount, p.currency, p.gateway, p.tracker, p.status, p.created_at, p.paid_at, p.note, c.restaurant, c.email
+  FROM payments p JOIN customers c ON c.id=p.customer_id ORDER BY p.id DESC LIMIT 500`).all(); }));
+// issue a license by hand (bank transfer, cash, a free pilot): records a manual payment too
+app.post('/api/admin/licenses', wrap((req) => {
+  const a = asAdmin(req), b = req.body || {};
+  const email = str(b.email).toLowerCase(); if (!email || !str(b.restaurant)) throw new E('Email and restaurant name are required');
+  const plan = planRow(b.plan), months = Math.max(1, Math.min(36, parseInt(b.months, 10) || 1));
+  let c = Q('SELECT * FROM customers WHERE email=?').get(email);
+  if (!c) c = Q('SELECT * FROM customers WHERE id=?').get(Number(Q('INSERT INTO customers(name, email, phone, restaurant, password_hash) VALUES (?,?,?,?,?)')
+    .run(str(b.name) || str(b.restaurant), email, str(b.phone), str(b.restaurant), hash(tok())).lastInsertRowid));
+  const lid = 'LIC-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  Q(`INSERT INTO licenses(id, customer_id, restaurant, plan, cycle, expires_at, key, note) VALUES (?,?,?,?,?,?, '', ?)`).run(lid, c.id, str(b.restaurant), plan.code, months >= 12 ? 'yearly' : 'monthly', addMonths(new Date().toISOString(), months), str(b.note));
+  signLicense(lid);
+  if (Number(b.amount) > 0) Q(`INSERT INTO payments(customer_id, license_id, plan, cycle, amount, gateway, token, status, paid_at, note) VALUES (?,?,?,?,?, 'manual', ?, 'paid', datetime('now'), ?)`)
+    .run(c.id, lid, plan.code, months >= 12 ? 'yearly' : 'monthly', Number(b.amount), tok(), str(b.note) || 'manual');
+  log(a.email, 'license_issued', lid, { plan: plan.code, months, amount: b.amount });
+  return Q('SELECT * FROM licenses WHERE id=?').get(lid);
+}));
+app.put('/api/admin/licenses/:id', wrap((req) => {
+  const a = asAdmin(req), b = req.body || {};
+  const l = Q('SELECT * FROM licenses WHERE id=?').get(req.params.id); if (!l) throw new E('License not found', 404);
+  if (b.action === 'extend') { const days = parseInt(b.days, 10); if (!(days > 0 && days <= 1100)) throw new E('Days must be 1 to 1100');
+    const base = Date.parse(l.expires_at) > Date.now() ? Date.parse(l.expires_at) : Date.now(); Q('UPDATE licenses SET expires_at=? WHERE id=?').run(new Date(base + days * 864e5).toISOString(), l.id); }
+  else if (b.action === 'plan') { planRow(b.plan); Q('UPDATE licenses SET plan=? WHERE id=?').run(b.plan, l.id); }
+  else if (b.action === 'revoke') Q(`UPDATE licenses SET status='revoked' WHERE id=?`).run(l.id);
+  else if (b.action === 'restore') Q(`UPDATE licenses SET status='active' WHERE id=?`).run(l.id);
+  else if (b.action === 'note') Q('UPDATE licenses SET note=? WHERE id=?').run(str(b.note), l.id);
+  else throw new E('Unknown action');
+  signLicense(l.id);
+  log(a.email, 'license_' + b.action, l.id, b);
+  return Q('SELECT * FROM licenses WHERE id=?').get(l.id);
+}));
+app.get('/api/admin/plans', wrap((req) => { asAdmin(req); return Q('SELECT * FROM plans ORDER BY sort').all().map((p) => ({ ...p, features: JSON.parse(p.features), limits: JSON.parse(p.limits), highlights: JSON.parse(p.highlights || '[]') })); }));
+app.put('/api/admin/plans/:code', wrap((req) => {
+  const a = asAdmin(req), b = req.body || {}; const p = planRow(req.params.code);
+  const feats = Array.isArray(b.features) ? b.features.filter((f) => ALL.includes(f)) : p.features;
+  Q('UPDATE plans SET name=?, tagline=?, monthly_price=?, yearly_price=?, features=?, limits=?, highlights=?, active=? WHERE code=?').run(str(b.name) || p.name, str(b.tagline ?? p.tagline),
+    Number(b.monthly_price ?? p.monthly_price), Number(b.yearly_price ?? p.yearly_price), JSON.stringify(feats), JSON.stringify(b.limits || p.limits), JSON.stringify(b.highlights || p.highlights),
+    b.active === undefined ? p.active : (b.active ? 1 : 0), p.code);
+  Q(`SELECT id FROM licenses WHERE plan=? AND status='active'`).all(p.code).forEach((l) => signLicense(l.id)); // existing customers get the new features on their next check
+  log(a.email, 'plan_changed', p.code, b);
+  return planRow(p.code);
+}));
+app.get('/api/admin/settings', wrap((req) => { asAdmin(req); return { gateway: getSet('gateway'), contact_email: getSet('contact_email') || 'info@zynverix.com', safepay_env: getSet('safepay_env'), safepay_api_key: getSet('safepay_api_key'),
+  safepay_secret_set: !!getSet('safepay_secret'), site_url: getSet('site_url'), public_key: PUBLIC_KEY }; }));
+app.put('/api/admin/settings', wrap((req) => {
+  const a = asAdmin(req), b = req.body || {};
+  if (b.gateway && !['test', 'safepay'].includes(b.gateway)) throw new E('Gateway must be test or safepay');
+  for (const k of ['gateway', 'safepay_env', 'safepay_api_key', 'site_url', 'contact_email']) if (b[k] !== undefined) setSet(k, str(b[k]));
+  if (str(b.safepay_secret)) setSet('safepay_secret', str(b.safepay_secret));
+  safepayClient = null; log(a.email, 'settings_changed', null, { ...b, safepay_secret: b.safepay_secret ? '(set)' : undefined });
+  return { ok: true };
+}));
+app.post('/api/admin/password', wrap((req) => {
+  const a = asAdmin(req); if (str(req.body.password).length < 10) throw new E('Use at least 10 characters');
+  Q('UPDATE admins SET password_hash=? WHERE id=?').run(hash(req.body.password), a.id); log(a.email, 'admin_password_changed'); return { ok: true };
+}));
+
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+// the in-browser demo of the POS (built with pos/demo/build.py, copied here by scripts/release.js)
+app.use('/demo', express.static(path.join(__dirname, 'demo')));
+app.listen(PORT, () => console.log(`Zynverix portal on http://localhost:${PORT}`));

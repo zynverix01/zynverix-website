@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Test payment · Zynverix</title>
+<link rel="stylesheet" href="../site.css"><link rel="icon" href="../zynverix.svg">
+<style>body{background:#f5f3ff;display:grid;place-items:center;min-height:100vh;padding:16px}.card{width:min(440px,100%);display:flex;flex-direction:column;gap:12px}</style></head>
+<body><div class="card">
+  <span class="pill warn" style="align-self:flex-start">Test mode · no real money</span>
+  <h2>Payment</h2><div id="info" class="muted">Loading…</div>
+  <p class="small muted">This page stands in for Safepay while the portal is in test mode. Switch to Safepay in the admin console to take real payments.</p>
+  <button class="btn primary" id="ok">Pay (test)</button><button class="btn" id="no">Simulate a failed payment</button><div class="err" id="err"></div>
+</div>
+<script>
+{
+const q = new URLSearchParams(location.search), $ = (s) => document.querySelector(s);
+fetch(`/api/pay/${q.get('pid')}?t=${q.get('t')}`).then((r) => r.json()).then((p) => { $('#info').textContent = p.error || `${p.plan} plan · ${p.cycle} · Rs ${Number(p.amount).toLocaleString('en-PK')} · ${p.status}`; });
+const go = async (result) => {
+  const r = await fetch(`/api/pay/${q.get('pid')}/test-confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: q.get('t'), result }) });
+  const d = await r.json(); if (!r.ok) { $('#err').textContent = d.error; return; }
+  location.href = '/account.html?payment=' + (d.ok ? 'paid' : 'failed');
+};
+$('#ok').onclick = () => go('ok'); $('#no').onclick = () => go('fail');
+}
+</script></body></html>

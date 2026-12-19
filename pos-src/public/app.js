@@ -1,0 +1,1679 @@
+// Zynverix POS — frontend
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} }, del: (k) => { try { localStorage.removeItem(k); } catch {} } };
+
+const state = { token: store.get('pos_token'), user: null, settings: null, items: [], cat: 'All', order: null, back: 'tables', whTab: 'stock', staffTab: 'payroll' };
+const fmt = (n) => Number(n || 0).toLocaleString('en-PK', { maximumFractionDigits: 2 });
+const money = (n) => `${Number(n) < 0 ? '−' : ''}${state.settings?.currency || 'Rs'} ${Math.round(Math.abs(Number(n) || 0)).toLocaleString('en-PK')}`;
+const pad = (n) => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const thisMonth = () => today().slice(0, 7);
+const monthName = (m) => new Date(m + '-01T00:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' });
+const TYPE_LABEL = { dine_in: 'Dine-in', takeaway: 'Takeaway', delivery: 'Delivery' };
+const STATUS_LABEL = { preparing: 'Preparing', ready: 'Ready for pickup', out_for_delivery: 'Out for delivery', delivered: 'Delivered' };
+const ROLE_LABEL = { admin: 'Owner', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter', delivery: 'Takeaway & delivery counter', rider: 'Rider', kitchen: 'Kitchen', warehouse: 'Store keeper' };
+const tile = (k, v, cls = '') => `<div class="tile ${cls}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
+
+const M = ['admin', 'manager'];
+// [view, label, roles, feature needed in the Zynverix plan]
+// [view, label, roles, feature, section]
+const NAV = [
+  ['dashboard', 'Dashboard', M, null, 'Today'],
+  ['live', 'Live view', M, 'live_dashboard', 'Today'],
+  ['tables', 'Tables (dine-in)', [...M, 'cashier', 'waiter'], null, 'Today'],
+  ['board', 'Takeaway & delivery', [...M, 'delivery'], 'takeaway_delivery', 'Today'],
+  ['kitchen', 'Kitchen screen', [...M, 'kitchen'], 'kds', 'Today'],
+  ['rider', 'My deliveries', ['rider'], 'riders', 'Today'],
+  ['orders', 'All orders', [...M, 'cashier', 'waiter', 'delivery'], null, 'Today'],
+  ['menu', 'Menu', M, null, 'Menu & stock'],
+  ['warehouse', 'Stock & warehouses', [...M, 'warehouse', 'kitchen'], 'inventory', 'Menu & stock'],
+  ['cash', 'Day closing', M, 'cash', 'Money'],
+  ['expenses', 'Expenses', M, 'expenses', 'Money'],
+  ['staff', 'Staff & salaries', ['admin'], 'staff', 'Money'],
+  ['report', 'Monthly report', M, 'monthly_report', 'Money'],
+  ['audit', 'Activity log', M, 'audit', 'Money'],
+  ['users', 'Staff logins', ['admin'], null, 'Setup'],
+  ['settings', 'Settings & license', ['admin'], null, 'Setup'],
+];
+const HOME = { admin: 'dashboard', manager: 'dashboard', cashier: 'tables', waiter: 'tables', delivery: 'board', rider: 'rider', kitchen: 'kitchen', warehouse: 'warehouse' };
+const hasF = (f) => !f || (state.license && ['active', 'grace', 'trial'].includes(state.license.status) && state.license.features.includes(f));
+
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method, headers: { 'Content-Type': 'application/json', ...(state.token ? { Authorization: 'Bearer ' + state.token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && url !== '/api/login') { logoutLocal(); throw new Error(data.error || 'Please log in'); }
+  if (!res.ok) { const err = new Error(data.error || 'Something went wrong'); err.code = data.code; if (data.code === 'LICENSE') licenseBanner(true); throw err; }
+  return data;
+}
+let toastT;
+function toast(msg, bad) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (bad ? ' bad' : '');
+  clearTimeout(toastT); toastT = setTimeout(() => (t.className = 'toast'), 2800);
+}
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+
+// ---------------- dialogs (replace confirm/prompt) ----------------
+function dlg({ title, msg = '', fields = [], ok = 'OK', danger = false, html = '', onRender }) {
+  return new Promise((resolve) => {
+    const m = $('#dlg');
+    const field = (f) => {
+      if (f.type === 'select') return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(f.value ?? '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+      return `<label>${esc(f.label)}<input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.step ? `step="${f.step}"` : ''} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''}></label>`;
+    };
+    m.innerHTML = `<form class="dlg-card"><h3>${esc(title)}</h3>${msg ? `<p>${esc(msg)}</p>` : ''}${html}${fields.map(field).join('')}
+      <div class="dlg-actions"><button type="button" class="btn ghost" data-x>Back</button><button data-ok class="btn ${danger ? 'danger' : 'primary'}">${esc(ok)}</button></div></form>`;
+    m.classList.remove('hidden');
+    const f = $('form', m);
+    const done = (v) => { m.classList.add('hidden'); m.innerHTML = ''; resolve(v); };
+    $('[data-x]', m).onclick = () => done(null);
+    f.onsubmit = (e) => { e.preventDefault(); done(fields.length || html ? Object.fromEntries(new FormData(f).entries()) : true); };
+    onRender && onRender(f);
+    ($('input:not([type=hidden]),select', f) || $('[data-ok]', f)).focus();
+  });
+}
+
+// ---------------- auth ----------------
+function logoutLocal() {
+  state.token = null; state.user = null; store.del('pos_token'); clearInterval(state.onlineTimer);
+  $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden');
+}
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('#lgErr').textContent = '';
+  try {
+    const r = await api('POST', '/api/login', { username: $('#lgUser').value, password: $('#lgPass').value });
+    state.token = r.token; store.set('pos_token', r.token); $('#lgPass').value = ''; await boot();
+  } catch (err) { $('#lgErr').textContent = err.message; }
+});
+$('#btnLogout').onclick = guard(async () => { await api('POST', '/api/logout').catch(() => {}); logoutLocal(); preLogin(); });
+$('#btnPw').onclick = guard(async () => {
+  const r = await dlg({ title: 'Change password', fields: [{ name: 'o', label: 'Current password', type: 'password' }, { name: 'n', label: 'New password', type: 'password' }], ok: 'Save' });
+  if (!r || !r.o || !r.n) return;
+  await api('POST', '/api/me/password', { old_password: r.o, new_password: r.n }); toast('Password changed');
+});
+
+async function boot() {
+  if (!state.token) return preLogin();
+  try {
+    state.user = await api('GET', '/api/me');
+    [state.settings, state.license] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/license')]);
+    state.items = ['warehouse', 'rider'].includes(state.user.role) ? [] : await api('GET', '/api/items');
+  } catch { return; }
+  $$('.view').forEach((v) => { if (v.id !== 'view-order') { v.innerHTML = ''; delete v.dataset.ready; } });
+  $('#loginView').classList.add('hidden'); $('#setupView').classList.add('hidden'); $('#appView').classList.remove('hidden');
+  // the user's name once; the role only when the name doesn't already say it
+  const roleL = ROLE_LABEL[state.user.role], nm = (state.user.full_name || '').trim() || roleL;
+  $('#whoName').textContent = nm; $('#whoRole').textContent = roleL;
+  $('#whoRole').classList.toggle('hidden', nm.toLowerCase().includes(roleL.toLowerCase()) || roleL.toLowerCase().includes(nm.toLowerCase()));
+  $('#brandName').textContent = state.settings.restaurant_name;
+  $('#brandLogo').src = state.settings.logo || 'zynverix.svg';
+  const navItems = NAV.filter(([, , roles, f]) => roles.includes(state.user.role) && hasF(f));
+  const showSec = new Set(navItems.map((n) => n[4])).size > 1;
+  $('#nav').innerHTML = navItems.map(([v, l, , , sec], i) => (showSec && (i === 0 || navItems[i - 1][4] !== sec) ? `<div class="navsec">${sec}</div>` : '') + `<button data-view="${v}">${l}</button>`).join('');
+  $$('#nav button').forEach((b) => (b.onclick = () => show(b.dataset.view)));
+  licenseBanner();
+  startOnlinePoll();
+  const home = HOME[state.user.role];
+  show($(`#nav button[data-view="${home}"]`) ? home : $('#nav button')?.dataset.view || 'orders');
+}
+// Shown on top of every screen when the trial or subscription is ending, has ended, or the plan lacks a page
+function licenseBanner(force) {
+  const L = state.license, el = $('#licBanner'); if (!el || !L) return;
+  let msg = '', cls = '';
+  if (['expired', 'revoked', 'none'].includes(L.status) || force) { msg = L.status === 'revoked' ? 'This license was cancelled by Zynverix. Contact support.' : 'Your Zynverix subscription has ended. You can still see your data, but new orders are blocked until you renew.'; cls = 'bad'; }
+  else if (L.status === 'grace') { msg = `Your subscription ended. Renew within the grace period (until ${L.grace_until.slice(0, 10)}) to avoid interruption.`; cls = 'bad'; }
+  else if (L.status === 'trial' && L.days_left <= 14) msg = `Free trial · ${L.days_left} day${L.days_left === 1 ? '' : 's'} left. All features are on.`;
+  else if (L.days_left <= 7) msg = `Your ${L.plan_name} plan renews in ${L.days_left} days.`;
+  el.className = 'licbanner ' + cls + (msg ? '' : ' hidden');
+  el.innerHTML = msg ? `${esc(msg)} ${state.user?.role === 'admin' ? '<button class="btn small" id="licGo">License &amp; plans</button>' : '<span class="muted">Ask the owner to renew.</span>'}` : '';
+  const g = $('#licGo'); if (g) g.onclick = () => { state.setTab = 'license'; show('settings'); };
+}
+// Before login: first-run setup wizard, or the login screen with the restaurant's branding
+async function preLogin() {
+  logoutLocal();
+  try {
+    const st = await (await fetch('/api/public/setup')).json();
+    if (st.needs_setup) { $('#loginView').classList.add('hidden'); $('#setupView').classList.remove('hidden'); return; }
+    const b = await (await fetch('/api/public/branding')).json();
+    $('#lgName').textContent = b.restaurant_name || 'Zynverix POS';
+    if (b.logo) $('#lgLogo').src = b.logo;
+    $('#lgLic').textContent = b.license ? (b.license.status === 'trial' ? `Free trial · ${b.license.days_left} days left` : ['expired', 'revoked', 'none'].includes(b.license.status) ? 'Subscription ended: sign in as the owner to renew' : `${b.license.plan_name} plan`) : '';
+  } catch {}
+}
+$('#setupForm').addEventListener('submit', async (e) => {
+  e.preventDefault(); $('#setupErr').textContent = '';
+  const b = Object.fromEntries(new FormData(e.target).entries());
+  if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin;
+  try {
+    await api('POST', '/api/public/setup', b);
+    const r = await api('POST', '/api/login', { username: b.username, password: b.password });
+    state.token = r.token; store.set('pos_token', r.token); await boot();
+    toast('Your restaurant is ready. Next: add menu items, then users.');
+  } catch (err) { $('#setupErr').textContent = err.message; }
+});
+
+// ---------------- navigation ----------------
+const RENDER = {};
+async function show(view) {
+  if (state.order?.dirty && view !== 'order' && !(await dlg({ title: 'Order not saved', msg: 'Leave without saving your changes?', ok: 'Leave', danger: true }))) return;
+  if (view !== 'order') state.order = null;
+  $$('.view').forEach((v) => v.classList.remove('active'));
+  $('#view-' + view).classList.add('active');
+  const navKey = view === 'order' ? state.back : view;
+  $$('#nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === navKey));
+  window.scrollTo(0, 0);
+  if (RENDER[view]) RENDER[view]();
+}
+
+// ================= DASHBOARD (admin) =================
+// first steps for a new restaurant; disappears when all are done or the owner hides it
+async function gettingStarted() {
+  if (store.get('zyn_gs_hidden') === '1') return '';
+  const users = await api('GET', '/api/users').catch(() => []);
+  const L = state.license || {}, S = state.settings;
+  const steps = [
+    ['Add your menu items and prices', state.items.length > 0, 'menu'],
+    ['Make logins for your staff (cashier, kitchen…)', users.length > 1, 'users'],
+    ['Set restaurant details, tables and receipt', !!(S.address || S.phone), 'settings'],
+    ...(hasF('inventory') ? [['Add your warehouses and kitchen stores', true, 'warehouse']] : []),
+    ['Set up PRA invoices (Punjab)', S.pra_enabled === '1', 'settings'],
+    ['Activate your license', L.status === 'active', 'settings'],
+  ];
+  const done = steps.filter((x) => x[1]).length;
+  if (done === steps.length) return '';
+  return `<div class="panel gs"><div class="row" style="justify-content:space-between"><h3>Getting started · ${done} of ${steps.length} done</h3><button class="btn small" data-gs-hide>Hide</button></div>
+    <div class="gsl">${steps.map(([t, ok, v]) => `<button class="gsi ${ok ? 'ok' : ''}" data-gs="${v}"><span>${ok ? '✓' : '○'}</span>${t}</button>`).join('')}</div></div>`;
+}
+document.addEventListener('click', (e) => {
+  const g = e.target.closest('[data-gs]'); if (g && $(`#nav button[data-view="${g.dataset.gs}"]`)) show(g.dataset.gs);
+  if (e.target.closest('[data-gs-hide]')) { store.set('zyn_gs_hidden', '1'); e.target.closest('.gs').remove(); }
+});
+RENDER.dashboard = guard(async () => {
+  const d = await api('GET', '/api/dashboard');
+  const open = (t) => d.open.find((o) => o.order_type === t) || { n: 0, amount: 0 };
+  const maxS = Math.max(1, ...d.last7.map((x) => x.sales));
+  const m = d.month;
+  const gs = state.user.role === 'admin' ? await gettingStarted() : '';
+  $('#view-dashboard').innerHTML = `${gs}
+    <h2>Today · ${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+    <div class="tiles">
+      ${tile('Sales today', money(d.day.sales), 'hl')}${tile('Paid orders', d.day.orders)}${tile('Cash', money(d.day.cash))}
+      ${tile('Card', money(d.day.card))}${tile('Online', money(d.day.online))}${tile('Stock used today', money(d.day.stock_used))}
+    </div>
+    <div class="tiles">
+      ${tile('Tables occupied', `${open('dine_in').n} / ${state.settings.table_count}`, 'yl')}
+      ${tile('Open takeaway', open('takeaway').n, 'yl')}${tile('Open delivery', open('delivery').n, 'yl')}
+      ${['dine_in', 'takeaway', 'delivery'].map((t) => { const b = d.byType.find((x) => x.order_type === t); return tile(`${TYPE_LABEL[t]} sales`, money(b ? b.amount : 0)); }).join('')}
+    </div>
+    <div class="grid2">
+      <div class="panel"><h3>${monthName(m.month)} so far</h3>
+        <table class="tbl pnl"><tbody>
+          <tr><td>Sales (${m.orders} orders)</td><td class="n">${money(m.sales)}</td></tr>
+          <tr><td>Warehouse stock used</td><td class="n">− ${money(m.cogs)}</td></tr>
+          <tr><td>Salaries paid</td><td class="n">− ${money(m.salaries)}</td></tr>
+          <tr><td>Expenses</td><td class="n">− ${money(m.expenses)}</td></tr>
+          <tr class="sum"><td>Net profit / loss</td><td class="n ${m.net_profit < 0 ? 'neg' : 'pos'}">${money(m.net_profit)}</td></tr>
+        </tbody></table>
+        <p class="muted">Sales here include tax; the monthly report shows the full breakdown.</p>
+        <button class="btn small" data-go="report">Open monthly report</button>
+      </div>
+      <div class="panel"><h3>Last 7 days</h3><div class="bars">
+        ${d.last7.length ? d.last7.map((x) => `<div class="bar"><span>${new Date(x.day + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' })}</span><div class="track"><div class="fill" style="width:${(x.sales / maxS) * 100}%"></div></div><b class="n">${money(x.sales)}</b></div>`).join('') : '<div class="empty">No sales yet</div>'}
+      </div></div>
+    </div>
+    <div class="panel"><h3>Low stock in warehouse ${d.low_stock.length ? `<span class="pill bad">${d.low_stock.length}</span>` : ''}</h3>
+      ${d.low_stock.length ? `<div class="scroll"><table class="tbl"><thead><tr><th>Code</th><th>Item</th><th class="n">In stock</th><th class="n">Reorder level</th></tr></thead><tbody>
+        ${d.low_stock.map((x) => `<tr class="low"><td>${esc(x.code)}</td><td>${esc(x.name)}</td><td class="n">${fmt(x.qty)} ${esc(x.unit)}</td><td class="n">${fmt(x.min_qty)} ${esc(x.unit)}</td></tr>`).join('')}</tbody></table></div>`
+        : '<div class="muted">All stock items are above their reorder level.</div>'}
+    </div>`;
+  $$('[data-go]', $('#view-dashboard')).forEach((b) => (b.onclick = () => show(b.dataset.go)));
+});
+
+// ================= TABLES (dine-in) =================
+RENDER.tables = guard(async () => {
+  const { tables, print_failures } = await api('GET', '/api/tables');
+  const busy = tables.filter((t) => t.order).length;
+  const v = $('#view-tables');
+  v.innerHTML = `<div class="row-between"><h2>Tables</h2><span class="muted">${busy} occupied · ${tables.length - busy} free</span></div>
+    ${print_failures ? `<div class="banner bad">${print_failures} kitchen ticket(s) failed to print. The kitchen screen still shows them; check the printer.</div>` : ''}
+    <div class="tables-grid">${tables.map((t) => `
+      <div class="table-card ${t.order ? 'busy' : ''}" data-t="${t.table_no}">
+        <div class="tno">Table ${t.table_no}</div>
+        ${t.order ? `<div><div class="tinfo">Order #${t.order.id} · ${t.order.created_at.slice(11, 16)} · ${esc(t.order.waiter || '')}</div>
+          ${t.order.kitchen_status !== 'none' ? `<span class="pill ks-${t.order.kitchen_status}">${KS_LABEL[t.order.kitchen_status]}</span>` : ''}<div class="tamt">${money(t.order.total)}</div></div>`
+                  : '<div class="tinfo">Free · tap for new order</div>'}
+      </div>`).join('')}</div>`;
+  $$('.table-card', v).forEach((c) => (c.onclick = () => openTable(Number(c.dataset.t))));
+});
+const openTable = guard(async (n) => {
+  const o = await api('GET', '/api/orders/open?table=' + n);
+  state.back = 'tables';
+  state.order = o ? fromServer(o) : blankOrder('dine_in', n);
+  openOrderScreen();
+});
+
+// ================= TAKEAWAY & DELIVERY BOARD =================
+RENDER.board = guard(async () => {
+  const b = await api('GET', '/api/board');
+  const riders = hasF('riders') ? await api('GET', '/api/riders') : [];
+  const cols = [
+    ['Preparing', b.open.filter((o) => o.board_status === 'preparing' || !o.board_status)],
+    ['Ready / out for delivery', b.open.filter((o) => o.board_status === 'ready' || o.board_status === 'out_for_delivery')],
+    ['Delivered · awaiting payment', b.open.filter((o) => o.board_status === 'delivered')],
+  ];
+  const card = (o) => `
+    <div class="ocard ${o.order_type}" data-id="${o.id}">
+      <div class="top"><b>${o.token_no ? 'Token ' + o.token_no : '#' + o.id} · ${TYPE_LABEL[o.order_type]}</b><span class="amt">${money(o.total)}</span></div>
+      ${o.kitchen_status && o.kitchen_status !== 'none' ? `<span class="pill ks-${o.kitchen_status}" style="align-self:flex-start">${KS_LABEL[o.kitchen_status]}</span>` : ''}
+      <div class="muted">${esc(o.customer_name || 'Walk-in')}${o.customer_phone ? ' · ' + esc(o.customer_phone) : ''} · ${o.item_count || 0} items · ${o.created_at.slice(11, 16)}</div>
+      ${o.customer_address ? `<div class="small">${esc(o.customer_address)}</div>` : ''}
+      <select data-a="status">${(o.order_type === 'delivery' ? ['preparing', 'out_for_delivery', 'delivered'] : ['preparing', 'ready'])
+        .map((s) => `<option value="${s}" ${o.board_status === s ? 'selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select>
+      ${o.order_type !== 'delivery' ? '' : riders.length ? `<select data-a="riderSel"><option value="">Choose rider…</option>${riders.map((r) => `<option value="${r.id}" ${r.id === o.rider_id ? 'selected' : ''}>${esc(r.full_name)}${r.active_jobs ? ` (${r.active_jobs} out)` : ''}</option>`).join('')}</select>`
+        : `<input data-a="rider" placeholder="Rider name" value="${esc(o.rider_name || '')}">`}
+      ${o.channel && o.channel !== 'pos' ? `<span class="pill">${CH_LABEL[o.channel]}</span>` : ''}
+      <div class="row"><button class="btn small" data-a="open">Open / edit</button><button class="btn small accent" data-a="pay">Take payment</button></div>
+    </div>`;
+  const v = $('#view-board');
+  v.innerHTML = `
+    <div class="row-between"><h2>Takeaway & delivery</h2>
+      <div class="row"><button class="btn hot" data-new="takeaway">+ New takeaway</button><button class="btn primary" data-new="delivery">+ New delivery</button></div></div>
+    <div class="tiles">${tile('Paid today', b.today.n)}${tile('Sales today', money(b.today.amount), 'hl')}${tile('Cash', money(b.today.cash))}${tile('Card', money(b.today.card))}${tile('Online', money(b.today.online))}</div>
+    <div class="board">${cols.map(([t, list]) => `<div class="col"><h3>${t}<span class="pill">${list.length}</span></h3>${list.map(card).join('') || '<div class="empty small">None</div>'}</div>`).join('')}</div>
+    <h3 class="mt">Completed today</h3>
+    <div class="scroll"><table class="tbl"><thead><tr><th>#</th><th>Time</th><th>Type</th><th>Customer</th><th>Rider</th><th class="n">Total</th><th>Payment</th><th>Status</th><th></th></tr></thead><tbody>
+      ${b.done.map((o) => `<tr class="${o.status === 'cancelled' ? 'off' : ''}"><td>${o.id}</td><td>${o.created_at.slice(11, 16)}</td><td>${TYPE_LABEL[o.order_type]}</td>
+        <td>${esc(o.customer_name || 'Walk-in')}</td><td>${esc(o.rider_name || '')}</td><td class="n">${money(o.total)}</td><td>${esc(o.payment_method || '')}</td>
+        <td><span class="pill ${o.status === 'paid' ? 'ok' : 'bad'}">${o.status}</span></td><td><button class="btn small" data-print="${o.id}">Receipt</button></td></tr>`).join('')
+        || '<tr><td colspan="9" class="empty">Nothing completed yet today</td></tr>'}</tbody></table></div>`;
+  $$('[data-new]', v).forEach((btn) => (btn.onclick = () => { state.back = 'board'; state.order = blankOrder(btn.dataset.new, null); openOrderScreen(); }));
+  $$('.ocard', v).forEach((c) => {
+    const id = Number(c.dataset.id);
+    $('[data-a=status]', c).onchange = guard(async (e) => { await api('POST', `/api/orders/${id}/status`, { board_status: e.target.value }); RENDER.board(); });
+    const rider = $('[data-a=rider]', c);
+    if (rider) rider.onchange = guard(async () => { await api('POST', `/api/orders/${id}/status`, { rider_name: rider.value }); toast('Rider saved'); });
+    const rs = $('[data-a=riderSel]', c);
+    if (rs) rs.onchange = guard(async () => { await api('POST', `/api/orders/${id}/assign-rider`, { rider_id: rs.value || null }); toast(rs.value ? 'Rider assigned · it shows on their phone' : 'Rider removed'); RENDER.board(); });
+    $('[data-a=open]', c).onclick = () => { state.back = 'board'; openOrderById(id); };
+    $('[data-a=pay]', c).onclick = guard(async () => { const o = await api('GET', '/api/orders/' + id); if (await payFlow(o)) RENDER.board(); });
+  });
+  $$('[data-print]', v).forEach((x) => (x.onclick = guard(async () => printReceipt(await api('GET', '/api/orders/' + x.dataset.print)))));
+});
+
+// ================= ORDER SCREEN =================
+let uidSeq = 0;
+function blankOrder(type, tableNo) {
+  return { id: null, version: null, order_type: type, table_no: tableNo, status: 'new', lines: [], discount: 0, note: '', customer_name: '', customer_phone: '', customer_address: '', dirty: false };
+}
+function fromServer(o) {
+  return { ...o, dirty: false,
+    lines: o.items.filter((i) => i.status === 'active').map((i) => ({ uid: ++uidSeq, id: i.id, item_id: i.item_id, code: i.item_code, name: i.item_name, name_ur: i.name_ur,
+      price: i.price, qty: i.qty, sent_qty: i.sent_qty, refunded_qty: i.refunded_qty, modifiers: i.modifiers || [], note: i.note || '' })) };
+}
+const openOrderById = guard(async (id) => { state.order = fromServer(await api('GET', '/api/orders/' + id)); openOrderScreen(); });
+const reloadOrder = guard(async () => { if (state.order?.id) { state.order = fromServer(await api('GET', '/api/orders/' + state.order.id)); renderCart(); } });
+$('#btnBack').onclick = () => show(state.back);
+
+async function openOrderScreen() {
+  const o = state.order;
+  await show('order');
+  $('#orderTitle').textContent = o.order_type === 'dine_in' ? `Table ${o.table_no}` : `${TYPE_LABEL[o.order_type]} order${o.token_no ? ' · token ' + o.token_no : ''}`;
+  $('#btnBack').textContent = { board: '← Takeaway & delivery', orders: '← Orders', tables: '← Tables' }[state.back] || '← Back';
+  $('#custFields').classList.toggle('hidden', o.order_type === 'dine_in');
+  $('#custName').placeholder = o.order_type === 'delivery' ? 'Customer name *' : 'Customer name (optional)';
+  $('#custPhone').placeholder = o.order_type === 'delivery' ? 'Phone *' : 'Phone (optional)';
+  $('#custAddr').classList.toggle('hidden', o.order_type !== 'delivery');
+  $('#custName').value = o.customer_name || ''; $('#custPhone').value = o.customer_phone || ''; $('#custAddr').value = o.customer_address || '';
+  $('#tDisc').value = o.discount || 0; $('#orderNote').value = o.note || '';
+  $('#itemSearch').value = ''; state.cat = 'All';
+  renderMenu(); renderCart(); $('#itemSearch').focus();
+}
+function renderMenu() {
+  const cats = ['All', ...new Set(state.items.map((i) => i.category))];
+  $('#catChips').innerHTML = cats.map((c) => `<span class="chip ${c === state.cat ? 'active' : ''}" data-c="${esc(c)}">${esc(c)}</span>`).join('');
+  $$('#catChips .chip').forEach((ch) => (ch.onclick = () => { state.cat = ch.dataset.c; renderMenu(); }));
+  const list = filteredItems();
+  $('#itemGrid').innerHTML = list.length ? list.map((i) => `
+    <div class="item-card ${i.sold_out ? 'soldout' : ''}" data-id="${i.id}"><span class="code">${esc(i.code)}${i.modifiers?.length ? ' · options' : ''}</span>
+      <span class="nm">${esc(i.name)}</span>${i.name_ur ? `<span class="ur" dir="rtl" lang="ur">${esc(i.name_ur)}</span>` : ''}
+      <span class="pr">${i.sold_out ? 'Sold out' : money(i.price)}</span></div>`).join('')
+    : '<div class="empty">No items found. A manager adds items under Menu items.</div>';
+  $$('#itemGrid .item-card').forEach((c) => (c.onclick = () => addItem(Number(c.dataset.id))));
+}
+function filteredItems() {
+  const q = $('#itemSearch').value.trim().toLowerCase();
+  return state.items.filter((i) => (state.cat === 'All' || i.category === state.cat) &&
+    (!q || i.name.toLowerCase().includes(q) || (i.code || '').toLowerCase().includes(q) || (i.name_ur || '').includes(q)));
+}
+$('#itemSearch').addEventListener('input', renderMenu);
+$('#itemSearch').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  const q = $('#itemSearch').value.trim().toLowerCase();
+  const first = state.items.find((i) => (i.code || '').toLowerCase() === q) || filteredItems().find((i) => !i.sold_out);
+  if (first) { addItem(first.id); $('#itemSearch').value = ''; renderMenu(); }
+});
+const editable = () => state.order && (state.order.status === 'new' || state.order.status === 'open');
+const sameMods = (a, b) => JSON.stringify((a || []).map((m) => m.group + ':' + m.name).sort()) === JSON.stringify((b || []).map((m) => m.group + ':' + m.name).sort());
+
+async function addItem(id) {
+  if (!editable()) return toast('This order is already closed', true);
+  const it = state.items.find((i) => i.id === id);
+  if (it.sold_out) return toast(`${it.name} is sold out`, true);
+  let mods = [], note = '';
+  if (it.modifiers?.length) {
+    const r = await chooseOptionsSafe(it); if (!r) return;
+    mods = r.mods; note = r.note;
+  }
+  const o = state.order;
+  const line = o.lines.find((l) => l.item_id === id && !l.sent_qty && sameMods(l.modifiers, mods) && (l.note || '') === note);
+  if (line) line.qty++;
+  else o.lines.push({ uid: ++uidSeq, id: null, item_id: id, code: it.code, name: it.name, name_ur: it.name_ur, price: it.price + mods.reduce((a, m) => a + m.price, 0), qty: 1, sent_qty: 0, modifiers: mods, note });
+  o.dirty = true; renderCart();
+}
+// Reads every checked option (a group can have several), then closes the dialog
+function chooseOptionsSafe(it) {
+  const groups = it.modifiers || [];
+  return new Promise((resolve) => {
+    dlg({ title: it.name, ok: 'Add to order', html: optionsHtml(it), onRender(f) {
+      const read = () => { const mods = []; groups.forEach((g, gi) => $$(`[name=g${gi}]:checked`, f).forEach((x) => { const o = g.options[Number(x.value)]; mods.push({ group: g.name, name: o.name, price: o.price }); })); return mods; };
+      const upd = () => {
+        $('#optPrice', f).textContent = money(it.price + read().reduce((a, m) => a + m.price, 0));
+        groups.forEach((g, gi) => { if (g.max > 1) { const n = $$(`[name=g${gi}]:checked`, f).length; $$(`[name=g${gi}]:not(:checked)`, f).forEach((x) => (x.disabled = n >= g.max)); } });
+      };
+      f.addEventListener('change', upd); upd();
+      f.addEventListener('submit', (e) => {
+        const miss = groups.find((g, gi) => g.required && !$$(`[name=g${gi}]:checked`, f).length);
+        if (miss) { e.stopImmediatePropagation(); e.preventDefault(); toast(`Choose ${miss.name}`, true); return; }
+        f._mods = read(); f._note = f.note.value.trim();
+      }, true);
+      state._optForm = f;
+    } }).then((r) => resolve(r ? { mods: state._optForm._mods, note: state._optForm._note } : null));
+  });
+}
+function optionsHtml(it) {
+  return `${(it.modifiers || []).map((g, gi) => `<fieldset class="optgrp"><legend>${esc(g.name)} ${g.required ? '<span class="pill warn">required</span>' : ''} <span class="muted">${g.max === 1 ? 'choose one' : g.max ? 'up to ' + g.max : 'any'}</span></legend>
+      ${g.options.map((o, oi) => `<label class="opt"><input type="${g.max === 1 ? 'radio' : 'checkbox'}" name="g${gi}" value="${oi}"> <span>${esc(o.name)}</span><b>${o.price ? '+' + money(o.price) : ''}</b></label>`).join('')}</fieldset>`).join('')}
+    <label>Note for the kitchen<input name="note" placeholder="e.g. no onion, extra crispy"></label>
+    <div class="row-between"><span class="muted">Price each</span><b id="optPrice">${money(it.price)}</b></div>`;
+}
+function changeQty(uid, d) {
+  if (!editable()) return;
+  const o = state.order, l = o.lines.find((x) => x.uid === uid); if (!l) return;
+  l.qty = Math.max(0, l.qty + d);
+  if (l.qty === 0 && !l.sent_qty) o.lines = o.lines.filter((x) => x !== l);
+  o.dirty = true; renderCart();
+}
+const editNote = guard(async (uid) => {
+  const l = state.order.lines.find((x) => x.uid === uid);
+  if (l.sent_qty) return toast('This item is already in the kitchen. Add a new line with the note instead.', true);
+  const r = await dlg({ title: `Note · ${l.name}`, fields: [{ name: 'note', label: 'Note for the kitchen', value: l.note }], ok: 'Save' });
+  if (r) { l.note = r.note.trim(); state.order.dirty = true; renderCart(); }
+});
+function calc() {
+  const s = state.settings, o = state.order;
+  const sub = o.lines.reduce((a, l) => a + l.price * l.qty, 0);
+  const disc = Math.min(Number($('#tDisc').value) || 0, sub);
+  const tax = Math.round((((sub - disc) * s.tax_percent) / 100) * 100) / 100;
+  const dc = o.order_type === 'delivery' ? s.delivery_charges : 0;
+  return { sub, disc, tax, dc, total: sub - disc + tax + dc };
+}
+const KS_LABEL = { none: '', sent: 'Sent to kitchen', preparing: 'Preparing', partial: 'Partly ready', ready: 'Food ready' };
+function renderCart() {
+  const o = state.order, s = state.settings;
+  $('#orderNo').innerHTML = (o.id ? `Order #${o.id}` : 'New order') + (o.kitchen_status && o.kitchen_status !== 'none' ? ` <span class="pill ks-${o.kitchen_status}">${KS_LABEL[o.kitchen_status]}</span>` : '');
+  $('#orderStatus').textContent = o.status === 'new' ? 'not sent' : o.status + (o.dirty ? ' · unsent changes' : '');
+  $('#cartLines').innerHTML = o.lines.length ? o.lines.map((l) => {
+    const cut = l.sent_qty && l.qty < l.sent_qty;
+    return `<div class="cart-line ${l.qty === 0 ? 'gone' : ''}">
+      <div><div class="ln">${esc(l.name)} ${l.name_ur ? `<span class="ur" dir="rtl" lang="ur">${esc(l.name_ur)}</span>` : ''}</div>
+        ${l.modifiers.length ? `<div class="lp">+ ${l.modifiers.map((m) => esc(m.name)).join(', ')}</div>` : ''}
+        ${l.note ? `<div class="lnote">“${esc(l.note)}”</div>` : ''}
+        <div class="lp">${money(l.price)} ${l.sent_qty ? `<span class="pill">sent ${l.sent_qty}</span>` : '<span class="pill warn">new</span>'}
+          ${cut ? `<span class="pill bad">cancel ${l.sent_qty - l.qty} · needs manager</span>` : ''}${l.refunded_qty ? `<span class="pill bad">refunded ${l.refunded_qty}</span>` : ''}
+          ${editable() && !l.sent_qty ? `<button class="linkbtn" data-note="${l.uid}">${l.note ? 'edit note' : '+ note'}</button>` : ''}</div></div>
+      <div class="qty"><button data-uid="${l.uid}" data-d="-1" aria-label="Less">−</button><span>${l.qty}</span><button data-uid="${l.uid}" data-d="1" aria-label="More">+</button></div>
+      <div class="lt">${money(l.price * l.qty)}</div></div>`;
+  }).join('') : '<div class="empty">Tap an item, or search and press Enter</div>';
+  $$('#cartLines .qty button').forEach((b) => (b.onclick = () => changeQty(Number(b.dataset.uid), Number(b.dataset.d))));
+  $$('#cartLines [data-note]').forEach((b) => (b.onclick = () => editNote(Number(b.dataset.note))));
+  const t = calc();
+  $('#tSub').textContent = money(t.sub); $('#tTax').textContent = money(t.tax); $('#tDc').textContent = money(t.dc); $('#tTotal').textContent = money(t.total);
+  $('#taxLbl').textContent = `Tax (${s.tax_percent}%)`;
+  $('#taxRow').classList.toggle('hidden', !s.tax_percent);
+  $('#dcRow').classList.toggle('hidden', o.order_type !== 'delivery' || !s.delivery_charges);
+  const ed = editable(), role = state.user.role, canPay = ['admin', 'manager', 'cashier', 'delivery'].includes(role);
+  $('#btnSave').textContent = o.id ? 'Send changes to kitchen' : 'Accept & send to kitchen';
+  $('#btnSave').disabled = !ed; $('#btnPay').disabled = !ed || !canPay; $('#btnPay').classList.toggle('hidden', !canPay);
+  $('#btnCancel').classList.toggle('hidden', o.status !== 'open'); $('#tDisc').disabled = !ed;
+  $('#btnRefund').classList.toggle('hidden', !(o.status === 'paid' && canPay));
+  $('#btnTrack').classList.toggle('hidden', !(o.id && hasF('tracking') && (o.order_type !== 'dine_in' || o.public_token)));
+  $('#refundInfo').innerHTML = o.refunded ? `<span class="pill bad">Refunded ${money(o.refunded)}</span>` : '';
+}
+$('#tDisc').addEventListener('input', () => { state.order.dirty = true; renderCart(); });
+['#custName', '#custPhone', '#custAddr', '#orderNote'].forEach((s) => $(s).addEventListener('input', () => { if (state.order) state.order.dirty = true; }));
+
+// Runs a request; when the server says a manager must approve, asks for the PIN (or a reason, for managers) and tries again
+async function withApproval(what, fn) {
+  let extra = {};
+  for (let i = 0; i < 3; i++) {
+    try { return await fn(extra); } catch (e) {
+      if (e.code === 'STALE') { toast(e.message, true); await reloadOrder(); return null; }
+      if (e.code !== 'APPROVAL' && e.code !== 'REASON') throw e;
+      const mgr = ['admin', 'manager'].includes(state.user.role);
+      const r = await dlg({ title: mgr ? 'Reason needed' : 'Manager approval', msg: e.message + (i && !mgr ? ' · try again' : ''), ok: 'Approve',
+        fields: [...(mgr ? [] : [{ name: 'pin', label: 'Manager PIN', type: 'password' }]), { name: 'reason', label: 'Reason', placeholder: what }] });
+      if (!r) return null;
+      extra = { approval: { pin: r.pin, reason: r.reason } };
+    }
+  }
+  return null;
+}
+async function saveOrder() {
+  const o = state.order;
+  if (!o.lines.some((l) => l.qty > 0)) throw new Error('Add items first');
+  const body = { order_type: o.order_type, table_no: o.table_no, version: o.version ?? undefined,
+    items: o.lines.map((l) => (l.id ? { id: l.id, qty: l.qty, note: l.note } : { item_id: l.item_id, qty: l.qty, note: l.note, modifiers: l.modifiers.map((m) => ({ group: m.group, name: m.name })) })),
+    discount: Number($('#tDisc').value) || 0, note: $('#orderNote').value };
+  if (o.order_type !== 'dine_in') Object.assign(body, { customer_name: $('#custName').value, customer_phone: $('#custPhone').value, customer_address: $('#custAddr').value });
+  const saved = await withApproval('e.g. guest changed order', (extra) => (o.id ? api('PUT', '/api/orders/' + o.id, { ...body, ...extra }) : api('POST', '/api/orders', { ...body, ...extra })));
+  if (!saved) return null;
+  state.order = fromServer(saved); renderCart();
+  return saved;
+}
+$('#btnSave').onclick = guard(async () => { const s = await saveOrder(); if (s) toast(`Order #${s.id} sent${s.token_no ? ' · token ' + s.token_no : ''}`); });
+$('#btnPrint').onclick = guard(async () => {
+  if (editable() && (state.order.dirty || !state.order.id)) { if (!(await saveOrder())) return; }
+  printReceipt(await api('GET', '/api/orders/' + state.order.id));
+});
+$('#btnPay').onclick = guard(async () => {
+  if (state.order.dirty || !state.order.id) { if (!(await saveOrder())) return; }
+  const paid = await payFlow(await api('GET', '/api/orders/' + state.order.id));
+  if (paid) { state.order = null; show(state.back); }
+});
+$('#btnCancel').onclick = guard(async () => {
+  if (!(await dlg({ title: 'Cancel this order?', msg: `Order #${state.order.id} will be cancelled. Anything already sent gets a CANCEL ticket in the kitchen.`, ok: 'Continue', danger: true }))) return;
+  const r = await withApproval('e.g. guests left', (extra) => api('POST', `/api/orders/${state.order.id}/cancel`, extra));
+  if (r) { toast('Order cancelled'); state.order = null; show(state.back); }
+});
+$('#btnTrack').onclick = guard(async () => {
+  const r = await api('POST', `/api/orders/${state.order.id}/tracking-link`);
+  const url = window.DEMO ? new URL('track.html?t=' + r.token, location.href).href : r.url.startsWith('http') ? r.url : location.origin + '/track/' + r.token;
+  const msg = `Your order at ${state.settings.restaurant_name}: follow it here ${url}`;
+  await dlg({ title: 'Customer tracking link', ok: 'Done', msg: 'Send this to the customer. It shows cooking, ready, the rider on the way and delivery.',
+    html: `<input value="${esc(url)}" readonly onclick="this.select()"><div class="row"><button type="button" class="btn small" id="cpLink">Copy</button>
+      <a class="btn small accent" target="_blank" rel="noopener" href="https://wa.me/${esc((state.order.customer_phone || '').replace(/\D/g, '').replace(/^0/, '92'))}?text=${encodeURIComponent(msg)}">Send on WhatsApp</a></div>
+      ${!state.settings.public_url ? '<p class="muted small">Set the public address under Settings → Online ordering so this link works on mobile data.</p>' : ''}`,
+    onRender(f) { $('#cpLink', f).onclick = () => navigator.clipboard.writeText(url).then(() => toast('Copied'), () => toast('Select the link and copy it', true)); } });
+});
+$('#btnRefund').onclick = guard(async () => {
+  const o = await api('GET', '/api/orders/' + state.order.id);
+  const lines = o.items.filter((l) => l.status === 'active' && l.qty - l.refunded_qty > 0);
+  const r = await dlg({ title: `Refund · order #${o.id}`, ok: 'Continue', msg: `Paid ${money(o.total)}${o.refunded ? ', already refunded ' + money(o.refunded) : ''}. Discount and tax are shared out automatically.`,
+    html: `${lines.map((l) => `<label class="opt"><span>${esc(l.item_name)}${l.modifiers.length ? ' + ' + esc(l.modifiers.map((m) => m.name).join(', ')) : ''} <span class="muted">(${l.qty - l.refunded_qty} left)</span></span>
+      <input name="q${l.id}" type="number" min="0" max="${l.qty - l.refunded_qty}" value="0" style="width:80px"></label>`).join('')}
+      ${o.delivery_charges ? '<label class="opt"><input type="checkbox" name="dc"> <span>Refund delivery charge too</span></label>' : ''}
+      <label>Refund by<select name="method"><option value="cash">Cash from drawer</option><option value="card">Card reversal</option><option value="online">Online / wallet</option></select></label>` });
+  if (!r) return;
+  const body = { method: r.method, include_delivery: !!r.dc, lines: lines.map((l) => ({ order_item_id: l.id, qty: Number(r['q' + l.id]) || 0 })).filter((x) => x.qty > 0) };
+  const res = await withApproval('e.g. burger was cold', (extra) => api('POST', `/api/orders/${o.id}/refund`, { ...body, ...extra }));
+  if (res) { toast(`Refunded · total refunded on this bill ${money(res.refunded)}`); state.order = fromServer(res); renderCart(); }
+});
+
+// ---------------- receipt ----------------
+function receiptHtml(o, copyNo) {
+  const s = state.settings;
+  const lines = o.items.filter((i) => i.status === 'active').map((i) => `<tr><td colspan="3">${esc(i.item_name)}</td></tr>
+    ${(i.modifiers || []).map((m) => `<tr><td colspan="3">&nbsp; + ${esc(m.name)}</td></tr>`).join('')}
+    <tr><td>${i.qty} x ${fmt(i.price)}</td><td></td><td class="r">${fmt(i.line_total)}</td></tr>`).join('');
+  const row = (k, v) => `<tr><td colspan="2">${k}</td><td class="r">${v}</td></tr>`;
+  const payRows = o.status !== 'paid' ? row('Status', 'UNPAID') : [
+    row('Paid by', esc((o.payment_method || '').toUpperCase())),
+    o.payment_method === 'split' ? row('  Cash', fmt(o.paid_cash)) + row('  Card', fmt(o.paid_card)) : '',
+    o.cash_received ? row('Cash received', fmt(o.cash_received)) + row('Change', fmt(o.change_given)) : '',
+    o.refunded ? row('Refunded', '-' + fmt(o.refunded)) : '',
+  ].join('');
+  return `${copyNo > 1 ? `<div class="c dup">*** DUPLICATE COPY ${copyNo} ***</div>` : ''}
+    ${s.logo ? `<img class="rlogo" src="${esc(s.logo)}" alt="">` : ''}
+    <div class="c rname">${esc(s.restaurant_name)}</div>
+    <div class="c">${esc(s.address)}</div>${s.phone ? `<div class="c">Ph: ${esc(s.phone)}</div>` : ''}
+    ${o.status !== 'paid' ? '<div class="c dup">BILL · NOT A TAX RECEIPT</div>' : ''}
+    <hr><table>
+      ${row('Order #', o.id)}${o.token_no ? row('Token', `<b>${o.token_no}</b>`) : ''}${row('Date', o.created_at)}
+      ${row('Type', o.order_type === 'dine_in' ? 'DINE-IN · Table ' + o.table_no : TYPE_LABEL[o.order_type].toUpperCase())}
+      ${o.customer_name ? row('Customer', esc(o.customer_name)) : ''}${o.customer_phone ? row('Phone', esc(o.customer_phone)) : ''}
+      ${o.rider_name ? row('Rider', esc(o.rider_name)) : ''}${row('Served by', esc(o.created_by_name || ''))}
+    </table>
+    ${o.customer_address ? `<div>Address: ${esc(o.customer_address)}</div>` : ''}
+    <hr><table>${lines}</table><hr>
+    <table>
+      ${row('Subtotal', fmt(o.subtotal))}${o.discount ? row('Discount', '-' + fmt(o.discount)) : ''}
+      ${o.tax ? row(`Tax (${s.tax_percent}%)`, fmt(o.tax)) : ''}${o.delivery_charges ? row('Delivery', fmt(o.delivery_charges)) : ''}
+      <tr class="grand"><td colspan="2">TOTAL ${esc(s.currency)}</td><td class="r">${fmt(o.total)}</td></tr>${payRows}
+    </table>
+    ${o.note ? `<hr><div>Note: ${esc(o.note)}</div>` : ''}${praBlock(o)}
+    <hr><div class="c">${esc(s.receipt_footer)}</div><div class="c">Printed ${new Date().toLocaleString('en-GB')}</div>`;
+}
+function printReceipt(o) {
+  state.rcpt = o;
+  $('#receipt').innerHTML = receiptHtml(o, o.print_count ? o.print_count + 1 : 0);
+  $('#btnDoPrint').textContent = o.print_count ? `Print duplicate (${o.print_count} printed)` : 'Print';
+  $('#rcptModal').classList.remove('hidden');
+}
+$('#btnClosePrev').onclick = () => $('#rcptModal').classList.add('hidden');
+$('#btnDoPrint').onclick = guard(async () => {
+  const o = state.rcpt;
+  if (o && o.id && !o._kot) {
+    const r = await api('POST', `/api/orders/${o.id}/print`, {});
+    o.print_count = r.print_count;
+    $('#receipt').innerHTML = receiptHtml(o, r.print_count);
+    $('#btnDoPrint').textContent = `Print duplicate (${r.print_count} printed)`;
+  }
+  doPrint('p-receipt');
+});
+function doPrint(cls) {
+  if (window.DEMO) return toast('Printing is switched off in the demo. In the installed app this prints.', true);
+  const st = document.createElement('style');
+  st.textContent = cls === 'p-receipt' ? '@page{size:80mm auto;margin:0}' : '@page{size:A4;margin:12mm}';
+  document.head.appendChild(st); document.body.classList.add(cls);
+  const done = () => { document.body.classList.remove(cls); st.remove(); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  window.print(); setTimeout(done, 1500);
+}
+// Kitchen ticket in the same 80 mm preview (for stations without a network printer)
+function showKot(k) {
+  state.rcpt = { _kot: true };
+  const head = k.order_type === 'dine_in' ? `TABLE ${k.table_no}` : `${TYPE_LABEL[k.order_type].toUpperCase()} · TOKEN ${k.token_no || ''}`;
+  $('#receipt').innerHTML = `<div class="c rname">${esc(k.station.toUpperCase())}</div><div class="c kothead">${head}</div>
+    <div class="c">Order #${k.order_id} · ticket ${k.revision}${k.kind === 'change' ? ' · CHANGE' : ''}</div><div class="c">${k.created_at} · ${esc(k.waiter || '')}</div><hr>
+    ${k.lines.map((l) => `<div class="kl ${l.action === 'CANCEL' ? 'kcancel' : ''}"><b>${l.action === 'CANCEL' ? 'CANCEL ' : k.kind === 'change' ? 'ADD ' : ''}${l.qty} × ${esc(l.item_name)}</b>
+      ${l.name_ur ? `<div dir="rtl" lang="ur" class="ur">${esc(l.name_ur)}</div>` : ''}${l.modifiers.map((m) => `<div>&nbsp; + ${esc(m.name)}</div>`).join('')}${l.note ? `<div><b>NOTE: ${esc(l.note)}</b></div>` : ''}</div>`).join('')}
+    ${k.order_note ? `<hr><div><b>ORDER NOTE:</b> ${esc(k.order_note)}</div>` : ''}${k.other_stations.length ? `<hr><div>Also on this order: ${esc(k.other_stations.join(', '))}</div>` : ''}`;
+  $('#btnDoPrint').textContent = 'Print ticket';
+  $('#rcptModal').classList.remove('hidden');
+}
+
+// ================= ORDERS HISTORY =================
+RENDER.orders = guard(async () => {
+  const v = $('#view-orders'), admin = state.user.role === 'admin';
+  if (!v.dataset.ready) {
+    v.innerHTML = `<h2>Orders</h2>
+      ${admin ? `<div class="inline-form no-print"><label>From <input type="date" id="oFrom" value="${today()}"></label><label>To <input type="date" id="oTo" value="${today()}"></label><button class="btn" id="oGo">Show</button></div>`
+              : `<p class="muted">Showing today's ${state.user.role === 'cashier' ? 'dine-in' : 'takeaway and delivery'} orders.</p>`}
+      <div id="oBody"></div>`;
+    v.dataset.ready = 1;
+    if (admin) $('#oGo').onclick = () => RENDER.orders();
+  }
+  const r = await api('GET', admin ? `/api/orders?from=${$('#oFrom').value}&to=${$('#oTo').value}` : '/api/orders');
+  const s = r.summary;
+  $('#oBody').innerHTML = `
+    <div class="tiles">${tile('Paid orders', s.orders)}${tile('Sales', money(s.sales), 'hl')}${tile('Cash', money(s.cash))}${tile('Card', money(s.card))}${tile('Online', money(s.online))}
+      ${r.byType.map((t) => tile(TYPE_LABEL[t.order_type], `${t.orders} · ${money(t.amount)}`)).join('')}</div>
+    <div class="scroll"><table class="tbl"><thead><tr><th>#</th><th>Date / time</th><th>Type</th><th>Table / customer</th><th class="n">Total</th><th>Payment</th><th>Status</th><th>By</th><th></th></tr></thead><tbody>
+    ${r.orders.map((o) => `<tr class="${o.status === 'cancelled' ? 'off' : ''}"><td>${o.id}</td><td>${o.created_at}</td><td>${TYPE_LABEL[o.order_type]}</td>
+      <td>${o.order_type === 'dine_in' ? 'Table ' + o.table_no : esc(o.customer_name || 'Walk-in') + (o.customer_phone ? ' · ' + esc(o.customer_phone) : '')}</td>
+      <td class="n"><b>${money(o.total)}</b></td><td>${esc(o.payment_method || '—')}</td>
+      <td><span class="pill ${o.status === 'paid' ? 'ok' : o.status === 'open' ? 'warn' : 'bad'}">${o.status}</span></td><td>${esc(o.created_by_name || '')}</td>
+      <td class="row"><button class="btn small" data-view-id="${o.id}">Open</button><button class="btn small" data-print-id="${o.id}">Receipt</button></td></tr>`).join('')
+      || '<tr><td colspan="9" class="empty">No orders for these dates</td></tr>'}</tbody></table></div>
+    <h3 class="mt">Top items</h3>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Code</th><th>Item</th><th class="n">Qty</th><th class="n">Amount</th></tr></thead><tbody>
+    ${r.topItems.map((t) => `<tr><td>${esc(t.item_code)}</td><td>${esc(t.item_name)}</td><td class="n">${t.qty}</td><td class="n">${money(t.amount)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">—</td></tr>'}</tbody></table></div>`;
+  $$('[data-print-id]', v).forEach((b) => (b.onclick = guard(async () => printReceipt(await api('GET', '/api/orders/' + b.dataset.printId)))));
+  $$('[data-view-id]', v).forEach((b) => (b.onclick = () => { state.back = 'orders'; openOrderById(Number(b.dataset.viewId)); }));
+});
+
+// ================= WAREHOUSE & PIPELINE =================
+const UNITS = ['kg', 'g', 'litre', 'ml', 'pcs', 'dozen', 'pack', 'box', 'bottle', 'bag', 'tray'];
+const KIND_LABEL = { warehouse: 'Warehouse', process: 'Processing', kitchen: 'Kitchen store' };
+const MOVE_LABEL = { in: ['Received', 'ok'], out: ['Used', 'warn'], waste: ['Waste / loss', 'bad'], xfer_out: ['Sent on', ''], xfer_in: ['Arrived', 'ok'],
+  proc_out: ['Into processing', ''], proc_in: ['Processed out', 'ok'], adjust: ['Count difference', 'bad'] };
+const qfmt = (n, u) => `${fmt(Math.round(n * 1000) / 1000)} ${u || ''}`;
+let whTimer = null;
+RENDER.warehouse = guard(async () => {
+  clearInterval(whTimer);
+  const kitchenOnly = state.user.role === 'kitchen';
+  const tabs = kitchenOnly ? [['check', 'Checkpoints']] : [['locs', 'Warehouses & stages'], ['pipe', 'Pipelines'], ['check', 'Checkpoints'], ['live', 'Live stock sheet'], ['mat', 'Materials'], ['hist', 'History']];
+  if (!tabs.some(([k]) => k === state.whTab)) state.whTab = tabs[0][0];
+  const v = $('#view-warehouse');
+  v.innerHTML = `<div class="row-between"><h2>${kitchenOnly ? 'Kitchen stock' : 'Warehouse & pipeline'}</h2><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${state.whTab === k ? 'active' : ''}">${l}</button>`).join('')}</div></div><div id="whBody"></div>`;
+  $$('[data-tab]', v).forEach((b) => (b.onclick = () => { state.whTab = b.dataset.tab; state.cpLoc = null; RENDER.warehouse(); }));
+  return { locs: whLocations, live: whLive, check: whCheckpoints, pipe: whPipelines, mat: whMaterials, hist: whHistory }[state.whTab]();
+});
+
+// ---- live sheet
+async function whLive() {
+  const draw = async () => {
+    if (!$('#view-warehouse').classList.contains('active') || state.whTab !== 'live') return clearInterval(whTimer);
+    const d = await api('GET', '/api/stock/live');
+    state.liveSheet = d;
+    $('#whBody').innerHTML = `
+      <div class="tiles">${tile('Stock value (all stages)', money(d.totals.value), 'hl')}${tile('Materials low', d.totals.low, d.totals.low ? 'yl' : '')}
+        ${tile('Below zero somewhere', d.totals.negative, d.totals.negative ? 'yl' : '')}${tile('Transfers on the way', d.transfers.length)}</div>
+      <div class="row-between"><span class="muted">Updated ${d.at.slice(11, 16)} · refreshes every 10 seconds</span><button class="btn small" id="csv">Download as sheet (CSV)</button></div>
+      <div class="scroll sheet"><table class="tbl"><thead><tr><th class="stick">Material</th>${d.locations.map((l) => `<th class="n"><span class="kdot ${l.kind}"></span>${esc(l.name)}</th>`).join('')}
+        <th class="n">On the way</th><th class="n">Total</th><th class="n">Value</th><th class="n">In today</th><th class="n">Used today</th><th class="n">Waste today</th></tr></thead><tbody>
+      ${d.rows.map((r) => `<tr class="${r.low ? 'low' : ''}"><td class="stick"><b>${esc(r.name)}</b><div class="muted small">${esc(r.code)} · reorder at ${qfmt(r.min_qty, r.unit)}</div></td>
+        ${r.by_location.map((q) => `<td class="n ${q < 0 ? 'neg' : q === 0 ? 'zero' : ''}">${q ? qfmt(q) : '·'}</td>`).join('')}
+        <td class="n">${r.in_transit ? qfmt(r.in_transit) : '·'}</td><td class="n"><b>${qfmt(r.total, r.unit)}</b>${r.low ? ' <span class="pill bad">low</span>' : ''}</td>
+        <td class="n">${money(r.value)}</td><td class="n">${r.in_today ? qfmt(r.in_today) : '·'}</td><td class="n">${r.used_today ? qfmt(r.used_today) : '·'}</td><td class="n">${r.waste_today ? qfmt(r.waste_today) : '·'}</td></tr>`).join('')
+        || `<tr><td colspan="${d.locations.length + 7}" class="empty">No materials yet. Add them under Materials.</td></tr>`}</tbody></table></div>
+      ${d.transfers.length ? `<h3 class="mt">On the way between stages</h3><div class="scroll"><table class="tbl"><thead><tr><th>Sent</th><th>Material</th><th class="n">Qty</th><th>From</th><th>To</th></tr></thead><tbody>
+        ${d.transfers.map((t) => `<tr><td>${t.sent_at.slice(5, 16)}</td><td>${esc(t.name)}</td><td class="n">${qfmt(t.qty_sent, t.unit)}</td><td>${esc(t.from_name)}</td><td>${esc(t.to_name)} <span class="pill warn">waiting</span></td></tr>`).join('')}</tbody></table></div>` : ''}
+      <p class="muted small">Red numbers: the kitchen used more than it received (a recipe or a missed transfer). Count that store to correct it.</p>`;
+    $('#csv').onclick = () => downloadCsv(d);
+  };
+  await draw();
+  whTimer = setInterval(() => draw().catch(() => {}), 10000);
+}
+function downloadCsv(d) {
+  const q = (x) => `"${String(x).replace(/"/g, '""')}"`;
+  const head = ['Code', 'Material', 'Unit', ...d.locations.map((l) => l.name), 'On the way', 'Total', 'Avg cost', 'Value', 'In today', 'Used today', 'Waste today', 'Reorder level'];
+  const rows = d.rows.map((r) => [r.code, r.name, r.unit, ...r.by_location, r.in_transit, r.total, r.avg_cost, r.value, r.in_today, r.used_today, r.waste_today, r.min_qty]);
+  const csv = [head, ...rows].map((r) => r.map(q).join(',')).join('\r\n');
+  if (window.DEMO) return toast('Downloads are switched off in the demo. In the installed app this saves a spreadsheet file.', true);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+  a.download = `stock-${d.at.slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+// ---- checkpoints (made for phones)
+async function whCheckpoints() {
+  if (state.cpLoc) return checkpoint(state.cpLoc);
+  const locs = (await api('GET', '/api/locations')).filter((l) => l.active && (state.user.role !== 'kitchen' || l.kind === 'kitchen'));
+  $('#whBody').innerHTML = `<p class="muted">Pick where you are. Each stage records what arrives, what it processes, what it sends on and what is wasted.</p>
+    <div class="cpgrid">${locs.map((l) => `<button class="cpcard ${l.kind}" data-id="${l.id}"><span class="pill">${KIND_LABEL[l.kind]}</span><b>${esc(l.name)}</b>
+      <span class="muted small">${l.materials} materials · ${money(l.value)}</span>${l.incoming ? `<span class="pill warn">${l.incoming} arriving</span>` : ''}</button>`).join('')}</div>`;
+  $$('.cpcard').forEach((b) => (b.onclick = () => { state.cpLoc = Number(b.dataset.id); checkpoint(state.cpLoc); }));
+}
+const checkpoint = guard(async (id) => {
+  const [d, mats] = await Promise.all([api('GET', '/api/checkpoint/' + id), state.user.role === 'kitchen' ? Promise.resolve(null) : api('GET', '/api/wh/items').catch(() => null)]);
+  const allMats = (mats || d.stock).map((s) => ({ id: s.id, name: s.name, unit: s.unit, avg_cost: s.avg_cost })); // no quantities: these are not 'here'
+  const l = d.location, b = $('#whBody');
+  const canBuy = l.kind === 'warehouse' && state.user.role !== 'kitchen';
+  b.innerHTML = `<div class="row-between"><button class="btn ghost" id="cpBack">← All checkpoints</button><button class="btn small" id="cpRef">Refresh</button></div>
+    <h2 style="margin-top:10px">${esc(l.name)} <span class="pill">${KIND_LABEL[l.kind]}</span></h2>
+    <div class="cpactions">
+      ${canBuy ? '<button class="btn accent" data-a="in">Received from supplier</button>' : ''}
+      <button class="btn primary" data-a="send">Send to next stage</button>
+      ${l.kind === 'process' || l.kind === 'kitchen' ? '<button class="btn hot" data-a="proc">Record processing</button>' : ''}
+      ${l.kind !== 'warehouse' ? '<button class="btn" data-a="use">Used here</button>' : ''}
+      <button class="btn" data-a="waste">Waste</button><button class="btn" data-a="count">Count stock</button></div>
+    ${d.incoming.length ? `<div class="panel arrive"><h3>Arriving here · confirm what you actually received</h3>${d.incoming.map((t) => `
+      <div class="row-between arr"><div><b>${qfmt(t.qty_sent, t.unit)} ${esc(t.name)}</b><div class="muted small">from ${esc(t.from_name)} · sent ${t.sent_at.slice(5, 16)} by ${esc(t.sent_by_name || '')}</div></div>
+      <button class="btn accent" data-rcv="${t.id}">Receive</button></div>`).join('')}</div>` : ''}
+    <div class="grid2">
+      <div class="panel"><h3>Stock here now</h3><table class="tbl"><tbody>${d.stock.map((s) => `<tr class="${s.qty < 0 ? 'low' : ''}"><td>${esc(s.name)}</td><td class="n ${s.qty < 0 ? 'neg' : ''}"><b>${qfmt(s.qty, s.unit)}</b></td></tr>`).join('') || '<tr><td class="empty">Nothing here yet</td></tr>'}</tbody></table>
+        ${d.used_today.length ? `<h3 class="mt">Used today by orders &amp; staff</h3><table class="tbl"><tbody>${d.used_today.map((u) => `<tr><td>${esc(u.name)}</td><td class="n">${qfmt(u.qty, u.unit)}</td></tr>`).join('')}</tbody></table>` : ''}</div>
+      <div class="panel"><h3>Next stages</h3>${d.next.length ? d.next.map((n) => `<div class="small">→ <b>${esc(n.name)}</b> <span class="muted">(${esc(n.pipeline)} pipeline)</span></div>`).join('') : '<div class="muted small">No pipeline leads out of here yet. Draw one under Pipelines.</div>'}
+        ${d.outgoing.length ? `<h3 class="mt">Sent, not yet received</h3>${d.outgoing.map((t) => `<div class="small">${qfmt(t.qty_sent, t.unit)} ${esc(t.name)} → ${esc(t.to_name)}</div>`).join('')}` : ''}
+        <h3 class="mt">Recent here</h3>${d.recent.map((m) => `<div class="small"><span class="pill ${MOVE_LABEL[m.move_type]?.[1] || ''}">${MOVE_LABEL[m.move_type]?.[0] || m.move_type}</span> ${qfmt(m.qty, m.unit)} ${esc(m.name)}${m.to_name ? ' → ' + esc(m.to_name) : ''} <span class="muted">${m.created_at.slice(5, 16)} · ${esc(m.by_name || '')}${m.note ? ' · ' + esc(m.note) : ''}</span></div>`).join('') || '<div class="muted small">Nothing yet</div>'}</div>
+    </div>`;
+  const here = d.stock.filter((s) => s.qty > 0);
+  const matOpts = (list) => list.map((m) => [m.id, `${m.name} (${m.unit})${m.qty !== undefined ? ' · ' + qfmt(m.qty) + ' here' : ''}`]);
+  const reload = () => checkpoint(id);
+  $('#cpBack').onclick = () => { state.cpLoc = null; whCheckpoints(); };
+  $('#cpRef').onclick = reload;
+  $$('[data-rcv]', b).forEach((x) => (x.onclick = guard(async () => {
+    const t = d.incoming.find((y) => y.id == x.dataset.rcv);
+    const r = await dlg({ title: `Receive ${t.name}`, msg: `${qfmt(t.qty_sent, t.unit)} was sent from ${t.from_name}. Weigh or count it and enter what really arrived.`,
+      fields: [{ name: 'qty_received', label: `Received (${t.unit})`, type: 'number', step: 'any', value: t.qty_sent }, { name: 'note', label: 'Note (if short)' }], ok: 'Confirm received' });
+    if (!r) return;
+    const res = await api('POST', `/api/transfers/${t.id}/receive`, r);
+    toast(res.short > 0 ? `Received · ${qfmt(res.short, t.unit)} short, recorded as loss` : 'Received'); reload();
+  })));
+  const act = {
+    in: async () => {
+      const r = await dlg({ title: `Received at ${l.name}`, ok: 'Save', fields: [{ name: 'wh_item_id', label: 'Material', type: 'select', options: matOpts(allMats) },
+        { name: 'qty', label: 'Quantity', type: 'number', step: 'any' }, { name: 'unit_cost', label: 'Cost per unit', type: 'number', step: 'any' }, { name: 'supplier', label: 'Supplier' }, { name: 'note', label: 'Bill / note' }] });
+      if (r) { await api('POST', '/api/stock/in', { ...r, location_id: id }); toast('Stock received'); reload(); }
+    },
+    send: async () => {
+      if (!here.length) return toast('Nothing in stock here to send', true);
+      const dests = d.next.length ? d.next : (await api('GET', '/api/locations')).filter((x) => x.active && x.id !== id);
+      const r = await dlg({ title: `Send from ${l.name}`, ok: 'Send', msg: d.next.length ? '' : 'No pipeline is drawn from here, so every location is listed.',
+        fields: [{ name: 'wh_item_id', label: 'Material', type: 'select', options: matOpts(here) }, { name: 'qty', label: 'Quantity', type: 'number', step: 'any' },
+          { name: 'to_location_id', label: 'Send to', type: 'select', options: dests.map((x) => [x.id, x.name]) }, { name: 'note', label: 'Note' }] });
+      if (r) { await api('POST', '/api/transfers', { ...r, from_location_id: id }); toast('Sent · waiting for the next stage to receive it'); reload(); }
+    },
+    proc: async () => {
+      if (!here.length) return toast('Nothing in stock here to process', true);
+      const r = await dlg({ title: `Processing at ${l.name}`, ok: 'Save', msg: 'What went in and what came out. The difference is the yield loss; its cost moves into the output.',
+        fields: [{ name: 'input_item_id', label: 'Went in', type: 'select', options: matOpts(here) }, { name: 'input_qty', label: 'Quantity in', type: 'number', step: 'any' },
+          { name: 'output_item_id', label: 'Came out as', type: 'select', options: matOpts(allMats) }, { name: 'output_qty', label: 'Quantity out', type: 'number', step: 'any' }, { name: 'note', label: 'Note (e.g. cut 8 pieces)' }],
+        onRender(f) { const a = f.input_qty, o = f.output_qty, lbl = document.createElement('div'); lbl.className = 'muted'; f.insertBefore(lbl, $('.dlg-actions', f));
+          const u = () => { lbl.textContent = a.value && o.value ? `Yield ${Math.round((o.value / a.value) * 1000) / 10}% · loss ${Math.round((a.value - o.value) * 1000) / 1000}` : ''; }; a.oninput = o.oninput = u; } });
+      if (r) { const res = await api('POST', '/api/stock/process', { ...r, location_id: id }); toast(`Saved${res.yield_pct != null ? ` · yield ${res.yield_pct}%` : ''} · cost now ${money(res.output_unit_cost)} per unit`); reload(); }
+    },
+    use: async () => {
+      if (!here.length) return toast('Nothing in stock here', true);
+      const r = await dlg({ title: `Used at ${l.name}`, ok: 'Save', msg: 'For things not covered by a recipe (staff meal, cleaning oil…).', fields: [{ name: 'wh_item_id', label: 'Material', type: 'select', options: matOpts(here) }, { name: 'qty', label: 'Quantity', type: 'number', step: 'any' }, { name: 'note', label: 'What for' }] });
+      if (r) { await api('POST', '/api/stock/use', { ...r, location_id: id }); toast('Saved'); reload(); }
+    },
+    waste: async () => {
+      if (!here.length) return toast('Nothing in stock here', true);
+      const r = await dlg({ title: `Waste at ${l.name}`, ok: 'Save', fields: [{ name: 'wh_item_id', label: 'Material', type: 'select', options: matOpts(here) }, { name: 'qty', label: 'Quantity', type: 'number', step: 'any' }, { name: 'note', label: 'Reason (spoiled, dropped, expired…)' }] });
+      if (r) { await api('POST', '/api/stock/waste', { ...r, location_id: id }); toast('Waste recorded'); reload(); }
+    },
+    count: async () => {
+      const list = d.stock.length ? d.stock : allMats;
+      const r = await dlg({ title: `Count at ${l.name}`, ok: 'Save count', msg: 'Enter what is physically there. The system corrects its number and records the difference.',
+        fields: [{ name: 'wh_item_id', label: 'Material', type: 'select', options: matOpts(list) }, { name: 'counted', label: 'Counted quantity', type: 'number', step: 'any' }, { name: 'note', label: 'Note' }] });
+      if (!r) return;
+      const res = await withApproval('e.g. monthly count', (extra) => api('POST', '/api/stock/count', { ...r, location_id: id, ...extra }));
+      if (res) { toast(res.diff ? `Corrected by ${res.diff > 0 ? '+' : ''}${res.diff}` : 'Count matches the system'); reload(); }
+    },
+  };
+  $$('[data-a]', b).forEach((x) => (x.onclick = guard(act[x.dataset.a])));
+});
+
+// ---- pipeline designer (drag and drop)
+async function whPipelines() {
+  const [pipes, locs, live] = await Promise.all([api('GET', '/api/pipelines'), api('GET', '/api/locations'), api('GET', '/api/stock/live')]);
+  const canEdit = ['admin', 'manager'].includes(state.user.role);
+  if (!state.pipeId || !pipes.some((p) => p.id === state.pipeId)) state.pipeId = pipes[0]?.id || null;
+  const cur = pipes.find((p) => p.id === state.pipeId);
+  const b = $('#whBody');
+  b.innerHTML = `<div class="row-between"><div class="row"><select id="pSel">${pipes.map((p) => `<option value="${p.id}" ${p.id === state.pipeId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      ${canEdit ? '<button class="btn" id="pNew">+ New pipeline</button><button class="btn" id="pRen">Rename</button>' : ''}</div>
+      ${canEdit && cur ? '<div class="row"><button class="btn" id="pAuto">Tidy layout</button><button class="btn primary" id="pSave">Save pipeline</button></div>' : ''}</div>
+    ${cur ? `<div class="pwrap">
+      ${canEdit ? `<aside class="palette"><h3>Locations</h3><p class="muted small">Drag onto the canvas, or tap to add. Then drag from a stage's ● dot to the next stage to connect them.</p>
+        ${['warehouse', 'process', 'kitchen'].map((k) => `<div class="pgroup"><div class="muted small">${KIND_LABEL[k]}s</div>${locs.filter((l) => l.kind === k && l.active).map((l) => `<div class="pitem ${k} ${cur && cur.graph.nodes.some((n) => n.location_id === l.id) ? 'used' : ''}" data-loc="${l.id}">${esc(l.name)}</div>`).join('')}</div>`).join('')}
+        <button class="btn small block" id="locNew">+ New location</button></aside>` : ''}
+      <div class="pcanvas" id="pCanvas"><svg id="pSvg"><defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1f3fa6"/></marker></defs></svg></div>
+    </div><p class="muted small">Live: each stage shows what it holds now; arrows show what is on the way. Click an arrow to remove it${canEdit ? '' : ' (managers only)'}.</p>`
+    : `<div class="empty panel">No pipeline yet. ${canEdit ? 'Create one with + New pipeline.' : ''}</div>`}`;
+  $('#pSel') && ($('#pSel').onchange = (e) => { state.pipeId = Number(e.target.value); whPipelines(); });
+  if (canEdit) {
+    $('#pNew').onclick = guard(async () => {
+      const r = await dlg({ title: 'New pipeline', fields: [{ name: 'name', label: 'Name (e.g. Chicken, Spices, Vegetables)' }, { name: 'description', label: 'Description' }], ok: 'Create' });
+      if (r && r.name) { const p = await api('POST', '/api/pipelines', { ...r, graph: { nodes: [], edges: [] } }); state.pipeId = p.id; whPipelines(); }
+    });
+    $('#pRen') && cur && ($('#pRen').onclick = guard(async () => {
+      const r = await dlg({ title: 'Rename pipeline', fields: [{ name: 'name', label: 'Name', value: cur.name }, { name: 'description', label: 'Description', value: cur.description || '' }], ok: 'Save' });
+      if (r) { await api('PUT', '/api/pipelines/' + cur.id, r); whPipelines(); }
+    }));
+  }
+  if (!cur) return;
+  const g = JSON.parse(JSON.stringify(cur.graph));
+  const canvas = $('#pCanvas'), svg = $('#pSvg');
+  const locById = Object.fromEntries(locs.map((l) => [l.id, l]));
+  const colOf = Object.fromEntries(live.locations.map((l, i) => [l.id, i]));
+  const holds = (locId) => live.rows.map((r) => ({ name: r.name, unit: r.unit, q: colOf[locId] === undefined ? 0 : r.by_location[colOf[locId]] })).filter((x) => x.q).sort((a, b) => Math.abs(b.q) - Math.abs(a.q));
+  const transit = (fromLoc, toLoc) => live.transfers.filter((t) => t.from_location_id === fromLoc && t.to_location_id === toLoc);
+  let dirty = false;
+  const mark = () => { dirty = true; const s = $('#pSave'); if (s) s.textContent = 'Save pipeline •'; };
+  const NW = 180;
+  function draw() {
+    $$('.pnode', canvas).forEach((n) => n.remove());
+    for (const n of g.nodes) {
+      const l = locById[n.location_id] || { name: '?', kind: 'warehouse' };
+      const h = holds(n.location_id);
+      const el = document.createElement('div');
+      el.className = `pnode ${l.kind}`; el.dataset.id = n.id; el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+      el.innerHTML = `<div class="ptitle"><span class="pill">${KIND_LABEL[l.kind]}</span>${canEdit ? '<button class="px" title="Remove from pipeline">×</button>' : ''}</div>
+        <b>${esc(l.name)}</b>${h.slice(0, 3).map((x) => `<div class="small ${x.q < 0 ? 'neg' : ''}">${qfmt(x.q, x.unit)} ${esc(x.name)}</div>`).join('') || '<div class="muted small">empty</div>'}
+        ${h.length > 3 ? `<div class="muted small">+${h.length - 3} more</div>` : ''}${canEdit ? '<span class="phandle" title="Drag to the next stage"></span>' : ''}`;
+      canvas.appendChild(el);
+    }
+    drawEdges();
+    const maxX = Math.max(700, ...g.nodes.map((n) => n.x + NW + 40)), maxY = Math.max(420, ...g.nodes.map((n) => n.y + 200));
+    svg.setAttribute('width', maxX); svg.setAttribute('height', maxY); canvas.style.height = Math.min(maxY + 10, 640) + 'px'; // the canvas scrolls inside itself
+    if (canEdit) bindNodes();
+  }
+  function centerRight(id) { const el = $(`.pnode[data-id="${id}"]`, canvas); const n = g.nodes.find((x) => x.id === id); return { x: n.x + el.offsetWidth, y: n.y + el.offsetHeight / 2 }; }
+  function centerLeft(id) { const el = $(`.pnode[data-id="${id}"]`, canvas); const n = g.nodes.find((x) => x.id === id); return { x: n.x, y: n.y + el.offsetHeight / 2 }; }
+  function path(a, b2) { const dx = Math.max(40, Math.abs(b2.x - a.x) / 2); return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b2.x - dx},${b2.y} ${b2.x},${b2.y}`; }
+  function drawEdges(temp) {
+    $$('.pedge,.plabel,.ptemp', svg).forEach((e) => e.remove());
+    g.edges.forEach((e, i) => {
+      const a = centerRight(e.from), z = centerLeft(e.to);
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', path(a, z)); p.setAttribute('class', 'pedge'); p.setAttribute('marker-end', 'url(#arr)'); p.dataset.i = i;
+      svg.appendChild(p);
+      const fromLoc = g.nodes.find((n) => n.id === e.from).location_id, toLoc = g.nodes.find((n) => n.id === e.to).location_id;
+      const tr = transit(fromLoc, toLoc);
+      if (tr.length) {
+        const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        t.setAttribute('x', (a.x + z.x) / 2); t.setAttribute('y', (a.y + z.y) / 2 - 8); t.setAttribute('class', 'plabel'); t.setAttribute('text-anchor', 'middle');
+        t.textContent = tr.map((x) => `${qfmt(x.qty_sent, x.unit)} ${x.name}`).join(' · ') + ' on the way';
+        svg.appendChild(t);
+      }
+      if (canEdit) p.onclick = () => { g.edges.splice(i, 1); mark(); drawEdges(); };
+    });
+    if (temp) { const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', path(temp.a, temp.b)); p.setAttribute('class', 'ptemp'); svg.appendChild(p); }
+  }
+  const pt = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  function bindNodes() {
+    $$('.pnode', canvas).forEach((el) => {
+      const id = el.dataset.id, n = g.nodes.find((x) => x.id === id);
+      $('.px', el).onclick = (e) => { e.stopPropagation(); g.nodes = g.nodes.filter((x) => x.id !== id); g.edges = g.edges.filter((x) => x.from !== id && x.to !== id); mark(); draw(); };
+      el.onpointerdown = (e) => {
+        if (e.target.closest('.px')) return;
+        e.preventDefault();
+        if (e.target.classList.contains('phandle')) { // connect
+          const move = (ev) => drawEdges({ a: centerRight(id), b: pt(ev) });
+          const up = (ev) => {
+            window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+            const tgt = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.pnode');
+            if (tgt && tgt.dataset.id !== id && !g.edges.some((x) => x.from === id && x.to === tgt.dataset.id)) { g.edges.push({ from: id, to: tgt.dataset.id }); mark(); }
+            drawEdges();
+          };
+          window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+          return;
+        }
+        const start = pt(e), ox = n.x, oy = n.y;
+        const move = (ev) => { const p = pt(ev); n.x = Math.max(0, Math.round(ox + p.x - start.x)); n.y = Math.max(0, Math.round(oy + p.y - start.y)); el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; drawEdges(); };
+        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); if (n.x !== ox || n.y !== oy) mark(); draw(); };
+        window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+      };
+    });
+  }
+  const addNode = (locId, x, y) => {
+    if (g.nodes.some((n) => n.location_id === locId)) { toast(`${locById[locId].name} is already in this pipeline`, true); return; }
+    const id = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    if (x === undefined) { x = 20 + (g.nodes.length % 4) * (NW + 60); y = 20 + Math.floor(g.nodes.length / 4) * 170; }
+    g.nodes.push({ id, location_id: locId, x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) }); mark(); draw();
+  };
+  if (canEdit) {
+    $$('.pitem').forEach((it) => {
+      it.onpointerdown = (e) => {
+        e.preventDefault();
+        const ghost = it.cloneNode(true); ghost.classList.add('ghost'); document.body.appendChild(ghost);
+        const place = (ev) => { ghost.style.left = ev.clientX - 60 + 'px'; ghost.style.top = ev.clientY - 16 + 'px'; };
+        place(e); let moved = false;
+        const move = (ev) => { moved = true; place(ev); };
+        const up = (ev) => {
+          window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); ghost.remove();
+          const r = canvas.getBoundingClientRect();
+          if (!moved) return addNode(Number(it.dataset.loc));
+          if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) addNode(Number(it.dataset.loc), ev.clientX - r.left - 60, ev.clientY - r.top - 20);
+        };
+        window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+      };
+    });
+    $('#locNew').onclick = guard(async () => {
+      const r = await dlg({ title: 'New location', ok: 'Create', fields: [{ name: 'name', label: 'Name (e.g. Chicken warehouse, Cutting, Marination)' },
+        { name: 'kind', label: 'Type', type: 'select', options: [['warehouse', 'Warehouse (stock is bought into it)'], ['process', 'Processing step (cutting, cleaning, marinating…)'], ['kitchen', 'Kitchen store (orders use stock from here)']] }] });
+      if (!r || !r.name) return;
+      if (dirty) await api('PUT', '/api/pipelines/' + cur.id, { graph: g });
+      const l = await api('POST', '/api/locations', r);
+      await api('PUT', '/api/pipelines/' + cur.id, { graph: { ...g, nodes: [...g.nodes, { id: 'n' + Date.now().toString(36), location_id: l.id, x: 20 + (g.nodes.length % 4) * (NW + 60), y: 20 + Math.floor(g.nodes.length / 4) * 170 }] } });
+      toast(`${l.name} added`); whPipelines();
+    });
+    $('#pSave').onclick = guard(async () => { await api('PUT', '/api/pipelines/' + cur.id, { graph: g }); dirty = false; toast('Pipeline saved · checkpoints now offer these next stages'); whPipelines(); });
+    $('#pAuto').onclick = () => { // left to right by depth
+      const depth = {}; const indeg = Object.fromEntries(g.nodes.map((n) => [n.id, 0])); g.edges.forEach((e) => indeg[e.to]++);
+      const q = g.nodes.filter((n) => !indeg[n.id]).map((n) => n.id); q.forEach((i) => (depth[i] = 0));
+      for (let k = 0; k < q.length; k++) g.edges.filter((e) => e.from === q[k]).forEach((e) => { if (depth[e.to] === undefined || depth[e.to] < depth[q[k]] + 1) { depth[e.to] = Math.min(depth[q[k]] + 1, 12); q.push(e.to); } });
+      const rows = {}; g.nodes.forEach((n) => { const d = depth[n.id] ?? 0; rows[d] = (rows[d] || 0) + 1; n.x = 20 + d * (NW + 70); n.y = 20 + (rows[d] - 1) * 170; });
+      mark(); draw();
+    };
+  }
+  draw();
+}
+
+// ---- materials
+async function whMaterials() {
+  const [items, locs] = await Promise.all([api('GET', '/api/wh/items?all=1'), api('GET', '/api/locations')]);
+  const active = items.filter((i) => i.active);
+  $('#whBody').innerHTML = `
+    <div class="panel"><h3>Add a material</h3><form id="whForm" class="form-grid">
+      <label>Name<input name="name" required placeholder="e.g. Whole chicken"></label>
+      <label>Category<input name="category" placeholder="Meat, Spices, Oil…" list="whCats"></label><datalist id="whCats">${[...new Set(items.map((i) => i.category))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+      <label>Unit<select name="unit">${UNITS.map((u) => `<option>${u}</option>`).join('')}</select></label>
+      <label>Reorder level (all stages)<input name="min_qty" type="number" step="any" min="0" value="0"></label>
+      <label>Opening quantity<input name="opening_qty" type="number" step="any" min="0" placeholder="0"></label>
+      <label>Cost per unit<input name="unit_cost" type="number" step="any" min="0" placeholder="0"></label>
+      <label>Opening stock is at<select name="location_id">${locs.filter((l) => l.active).map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></label>
+      <button class="btn primary">+ Add</button></form>
+      <p class="muted small">A material can change into another as it moves through the pipeline (Whole chicken → Chicken cut &amp; cleaned → Marinated chicken). Add each form as its own material; processing turns one into the next and carries the cost over.</p></div>
+    <div class="tiles">${tile('Materials', active.length)}${tile('Value (in stores, not counting on the way)', money(active.reduce((a, i) => a + i.stock_value, 0)), 'hl')}</div>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Code</th><th>Material</th><th>Category</th><th class="n">Total</th><th class="n">Avg cost</th><th class="n">Value</th><th class="n">Reorder at</th><th></th></tr></thead><tbody>
+    ${items.map((i) => `<tr class="${!i.active ? 'off' : i.low ? 'low' : ''}" data-id="${i.id}"><td><b>${esc(i.code)}</b></td><td>${esc(i.name)} ${i.low && i.active ? '<span class="pill bad">low</span>' : ''}</td><td>${esc(i.category)}</td>
+      <td class="n"><b>${qfmt(i.qty, i.unit)}</b></td><td class="n">${money(i.avg_cost)}</td><td class="n">${money(i.stock_value)}</td><td class="n">${qfmt(i.min_qty, i.unit)}</td>
+      <td><button class="btn small ghost" data-m="edit">Edit</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty">No materials yet</td></tr>'}</tbody></table></div>`;
+  $('#whForm').onsubmit = guard(async (e) => { e.preventDefault(); const it = await api('POST', '/api/wh/items', Object.fromEntries(new FormData(e.target).entries())); toast(`${it.name} added · ${it.code}`); RENDER.warehouse(); });
+  $$('#whBody tr[data-id] [data-m=edit]').forEach((b) => (b.onclick = guard(async () => {
+    const it = items.find((x) => x.id == b.closest('tr').dataset.id);
+    const r = await dlg({ title: `Edit ${it.code}`, ok: 'Save', fields: [
+      { name: 'name', label: 'Name', value: it.name }, { name: 'category', label: 'Category', value: it.category },
+      { name: 'unit', label: 'Unit', type: 'select', value: it.unit, options: [...new Set([it.unit, ...UNITS])].map((u) => [u, u]) },
+      { name: 'min_qty', label: 'Reorder level', type: 'number', step: 'any', value: it.min_qty },
+      { name: 'active', label: 'Status', type: 'select', value: it.active ? '1' : '0', options: [['1', 'Active'], ['0', 'Hidden']] }] });
+    if (r) { await api('PUT', '/api/wh/items/' + it.id, { ...r, active: r.active === '1' }); toast('Saved'); RENDER.warehouse(); }
+  })));
+}
+
+// ---- history
+async function whHistory() {
+  const b = $('#whBody');
+  b.innerHTML = `<div class="inline-form"><label>From <input type="date" id="mFrom" value="${state.mFrom || thisMonth() + '-01'}"></label>
+    <label>To <input type="date" id="mTo" value="${state.mTo || today()}"></label><label class="muted"><input type="checkbox" id="mRec" ${state.mRec ? 'checked' : ''}> include recipe use per order</label><button class="btn" id="mGo">Show</button></div><div id="mList"></div>`;
+  const load = guard(async () => {
+    state.mFrom = $('#mFrom').value; state.mTo = $('#mTo').value; state.mRec = $('#mRec').checked;
+    const [r, locs] = await Promise.all([api('GET', `/api/wh/moves?from=${state.mFrom}&to=${state.mTo}`), api('GET', '/api/locations')]);
+    const ln = Object.fromEntries(locs.map((l) => [l.id, l.name]));
+    const moves = r.moves.filter((m) => state.mRec || m.ref !== 'recipe');
+    $('#mList').innerHTML = `<div class="tiles">${tile('Bought', money(r.totals.in))}${tile('Used (recipes + manual)', money(r.totals.out), 'hl')}${tile('Waste & losses', money(r.totals.waste))}</div>
+      <div class="scroll"><table class="tbl"><thead><tr><th>Time</th><th>What</th><th>Material</th><th class="n">Qty</th><th>Where</th><th class="n">Value</th><th>Note</th><th>By</th></tr></thead><tbody>
+      ${moves.slice(0, 600).map((m) => `<tr><td>${m.created_at.slice(5, 16)}</td><td><span class="pill ${MOVE_LABEL[m.move_type]?.[1] || ''}">${MOVE_LABEL[m.move_type]?.[0] || m.move_type}</span></td><td>${esc(m.name)}</td>
+        <td class="n">${qfmt(m.qty, m.unit)}</td><td>${esc(ln[m.location_id] || '')}${m.to_location_id ? ' → ' + esc(ln[m.to_location_id] || '') : ''}</td><td class="n">${money(m.total_cost)}</td>
+        <td>${esc([m.supplier, m.note, m.order_id ? 'order #' + m.order_id : ''].filter(Boolean).join(' · '))}</td><td>${esc(m.created_by_name || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Nothing in these dates</td></tr>'}
+      </tbody></table></div>${moves.length > 600 ? '<p class="muted small">Showing the latest 600.</p>' : ''}`;
+  });
+  $('#mGo').onclick = load; await load();
+}
+
+// ---- recipe editor (called from Menu items)
+async function editRecipe(it) {
+  const [rc, mats] = await Promise.all([api('GET', '/api/recipes/' + it.id), api('GET', '/api/wh/items')]);
+  const scopes = [['', 'Every plate'], ...it.modifiers.flatMap((g) => g.options.map((o) => [g.name + '|' + o.name, `Only with ${g.name}: ${o.name}`]))];
+  const unitsFor = (u) => (u === 'kg' ? ['g', 'kg'] : u === 'litre' ? ['ml', 'litre'] : [u]);
+  const toBase = (q, from, base) => (from === 'g' && base === 'kg') || (from === 'ml' && base === 'litre') ? q / 1000 : q;
+  let rows = rc.lines.map((l) => { const m = mats.find((x) => x.id === l.wh_item_id) || { unit: l.unit }; const small = ['kg', 'litre'].includes(m.unit) && l.qty < 1;
+    return { wh_item_id: l.wh_item_id, qty: small ? Math.round(l.qty * 100000) / 100 : l.qty, unit: small ? (m.unit === 'kg' ? 'g' : 'ml') : m.unit, scope: l.modifier_name ? l.modifier_group + '|' + l.modifier_name : '' }; });
+  const r = await dlg({ title: `Recipe · ${it.name}`, ok: 'Save recipe',
+    msg: 'How much of each material goes into one plate. Every time this item goes to the kitchen these amounts come out of that station\'s kitchen store.',
+    html: `<div id="rcRows"></div><button type="button" class="btn small" id="rcAdd">+ Ingredient</button><div class="row-between"><span class="muted">Cost of one plate (every-plate lines)</span><b id="rcCost"></b></div>`,
+    onRender(f) {
+      const box = $('#rcRows', f);
+      const draw = () => {
+        box.innerHTML = rows.map((x, i) => { const m = mats.find((y) => y.id == x.wh_item_id) || mats[0] || { unit: 'kg' };
+          return `<div class="rcrow" data-i="${i}"><select data-k="wh_item_id">${mats.map((y) => `<option value="${y.id}" ${y.id == x.wh_item_id ? 'selected' : ''}>${esc(y.name)}</option>`).join('')}</select>
+            <input data-k="qty" type="number" step="any" min="0" value="${x.qty}" style="width:80px"><select data-k="unit">${unitsFor(m.unit).map((u) => `<option ${u === x.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>
+            <select data-k="scope">${scopes.map(([v, l]) => `<option value="${esc(v)}" ${v === x.scope ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><button type="button" class="px" data-del="${i}">×</button></div>`; }).join('') || '<div class="muted small">No ingredients yet.</div>';
+        let cost = 0; rows.forEach((x) => { const m = mats.find((y) => y.id == x.wh_item_id); if (m && !x.scope) cost += toBase(Number(x.qty) || 0, x.unit, m.unit) * m.avg_cost; });
+        $('#rcCost', f).textContent = `${money(cost)}${it.price ? ` · ${Math.round((cost / it.price) * 1000) / 10}% of the price` : ''}`;
+        $$('.rcrow', box).forEach((rw) => { const i = Number(rw.dataset.i);
+          $$('[data-k]', rw).forEach((el) => (el.onchange = el.oninput = () => { rows[i][el.dataset.k] = el.value; if (el.dataset.k === 'wh_item_id') { const m = mats.find((y) => y.id == el.value); rows[i].unit = unitsFor(m.unit)[0]; draw(); } else if (el.dataset.k !== 'qty') draw(); else draw2(); }));
+          $('[data-del]', rw).onclick = () => { rows.splice(i, 1); draw(); }; });
+      };
+      const draw2 = () => { let cost = 0; rows.forEach((x) => { const m = mats.find((y) => y.id == x.wh_item_id); if (m && !x.scope) cost += toBase(Number(x.qty) || 0, x.unit, m.unit) * m.avg_cost; }); $('#rcCost', f).textContent = `${money(cost)}${it.price ? ` · ${Math.round((cost / it.price) * 1000) / 10}% of the price` : ''}`; };
+      $('#rcAdd', f).onclick = () => { if (!mats.length) return toast('Add materials in the warehouse first', true); const m = mats[0]; rows.push({ wh_item_id: m.id, qty: '', unit: unitsFor(m.unit)[0], scope: '' }); draw(); };
+      draw();
+    } });
+  if (!r) return;
+  const lines = rows.filter((x) => Number(x.qty) > 0).map((x) => { const m = mats.find((y) => y.id == x.wh_item_id); const [g, o] = x.scope ? x.scope.split('|') : [null, null];
+    return { wh_item_id: Number(x.wh_item_id), qty: toBase(Number(x.qty), x.unit, m.unit), modifier_group: g, modifier_name: o }; });
+  await api('PUT', '/api/recipes/' + it.id, { lines }); toast(`Recipe saved · ${lines.length} ingredient(s)`);
+}
+
+// ================= STAFF & SALARIES (admin) =================
+RENDER.staff = guard(async () => {
+  const v = $('#view-staff');
+  state.payMonth = state.payMonth || thisMonth();
+  v.innerHTML = `<div class="row-between"><h2>Staff & salaries</h2><div class="tabs">
+    <button data-tab="payroll" class="${state.staffTab === 'payroll' ? 'active' : ''}">Monthly payroll</button>
+    <button data-tab="emps" class="${state.staffTab === 'emps' ? 'active' : ''}">Employees</button></div></div><div id="stBody"></div>`;
+  $$('[data-tab]', v).forEach((b) => (b.onclick = () => { state.staffTab = b.dataset.tab; RENDER.staff(); }));
+  return state.staffTab === 'emps' ? staffList() : payrollView();
+});
+async function staffList() {
+  const emps = await api('GET', '/api/employees?all=1');
+  $('#stBody').innerHTML = `<div class="panel"><h3>Add employee</h3><form id="empForm" class="form-grid">
+      <label>Full name<input name="full_name" required></label><label>Position<input name="position" placeholder="Cook, Waiter, Rider…"></label>
+      <label>Phone<input name="phone"></label><label>CNIC<input name="cnic"></label>
+      <label>Monthly salary<input name="monthly_salary" type="number" min="0" required></label><label>Joining date<input name="join_date" type="date"></label>
+      <button class="btn primary">+ Add employee</button></form></div>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Name</th><th>Position</th><th>Phone</th><th>CNIC</th><th class="n">Salary</th><th>Joined</th><th>Status</th><th></th></tr></thead><tbody>
+    ${emps.map((e) => `<tr class="${e.active ? '' : 'off'}" data-id="${e.id}"><td><b>${esc(e.full_name)}</b></td><td>${esc(e.position || '')}</td><td>${esc(e.phone || '')}</td><td>${esc(e.cnic || '')}</td>
+      <td class="n">${money(e.monthly_salary)}</td><td>${esc(e.join_date || '')}</td><td>${e.active ? 'Active' : 'Left'}</td><td><button class="btn small" data-a="edit">Edit</button></td></tr>`).join('')
+      || '<tr><td colspan="8" class="empty">No employees yet</td></tr>'}</tbody></table></div>`;
+  $('#empForm').onsubmit = guard(async (e) => { e.preventDefault(); await api('POST', '/api/employees', Object.fromEntries(new FormData(e.target).entries())); toast('Employee added'); RENDER.staff(); });
+  $$('#stBody tr[data-id]').forEach((tr) => ($('[data-a=edit]', tr).onclick = guard(async () => {
+    const e = emps.find((x) => x.id == tr.dataset.id);
+    const r = await dlg({ title: `Edit ${e.full_name}`, ok: 'Save', fields: [
+      { name: 'full_name', label: 'Full name', value: e.full_name }, { name: 'position', label: 'Position', value: e.position },
+      { name: 'phone', label: 'Phone', value: e.phone }, { name: 'cnic', label: 'CNIC', value: e.cnic },
+      { name: 'monthly_salary', label: 'Monthly salary', type: 'number', value: e.monthly_salary }, { name: 'join_date', label: 'Joining date', type: 'date', value: e.join_date },
+      { name: 'active', label: 'Status', type: 'select', value: e.active ? '1' : '0', options: [['1', 'Active'], ['0', 'Left the job']] }] });
+    if (!r) return;
+    await api('PUT', '/api/employees/' + e.id, { ...r, active: r.active === '1' }); toast('Saved'); RENDER.staff();
+  })));
+}
+async function payrollView() {
+  const p = await api('GET', '/api/payroll?month=' + state.payMonth);
+  const t = p.totals;
+  $('#stBody').innerHTML = `<div class="inline-form"><label>Month <input type="month" id="pMonth" value="${state.payMonth}"></label></div>
+    <div class="tiles">${tile('Salaries', money(t.salary))}${tile('Bonuses', money(t.bonus))}${tile('Deductions', money(t.deduction))}
+      ${tile('Total payable', money(t.payable), 'hl')}${tile('Paid', money(t.paid))}${tile('Still to pay', money(t.remaining), t.remaining > 0 ? 'yl' : '')}</div>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Employee</th><th class="n">Salary</th><th class="n">Bonus</th><th class="n">Deduction</th><th class="n">Payable</th><th class="n">Paid</th><th class="n">Remaining</th><th></th></tr></thead><tbody>
+    ${p.employees.map((e) => `<tr data-id="${e.id}"><td><b>${esc(e.full_name)}</b><div class="muted">${esc(e.position || '')}</div></td><td class="n">${money(e.monthly_salary)}</td>
+      <td class="n">${money(e.bonus)}</td><td class="n">${money(e.deduction)}</td><td class="n"><b>${money(e.payable)}</b></td><td class="n">${money(e.paid)}</td>
+      <td class="n ${e.remaining > 0 ? 'neg' : 'pos'}"><b>${money(e.remaining)}</b></td>
+      <td class="row"><button class="btn small accent" data-a="pay">Pay / advance</button><button class="btn small" data-a="adj">Bonus / deduction</button>${e.payments.length ? `<button class="btn small ghost" data-a="hist">History (${e.payments.length})</button>` : ''}</td></tr>
+      <tr class="hidden" data-hist="${e.id}"><td colspan="8"><table class="tbl"><tbody>${e.payments.map((x) => `<tr><td>${x.created_at}</td><td>${x.amount ? 'Paid ' + money(x.amount) + ' (' + x.method + ')' : ''}${x.bonus ? ' Bonus ' + money(x.bonus) : ''}${x.deduction ? ' Deduction ' + money(x.deduction) : ''}</td><td>${esc(x.note || '')}</td><td>${esc(x.created_by_name || '')}</td><td><button class="btn small danger" data-del="${x.id}">Delete</button></td></tr>`).join('')}</tbody></table></td></tr>`).join('')
+      || '<tr><td colspan="8" class="empty">Add employees first (Employees tab)</td></tr>'}</tbody>
+    <tfoot><tr><td>Total</td><td class="n">${money(t.salary)}</td><td class="n">${money(t.bonus)}</td><td class="n">${money(t.deduction)}</td><td class="n">${money(t.payable)}</td><td class="n">${money(t.paid)}</td><td class="n">${money(t.remaining)}</td><td></td></tr></tfoot></table></div>`;
+  $('#pMonth').onchange = (e) => { state.payMonth = e.target.value; RENDER.staff(); };
+  $$('#stBody tr[data-id]').forEach((tr) => {
+    const e = p.employees.find((x) => x.id == tr.dataset.id);
+    $('[data-a=pay]', tr).onclick = guard(async () => {
+      const r = await dlg({ title: `Pay ${e.full_name} · ${monthName(p.month)}`, msg: `Remaining for this month: ${money(e.remaining)}`, ok: 'Record payment', fields: [
+        { name: 'amount', label: 'Amount paid', type: 'number', value: Math.max(0, e.remaining) },
+        { name: 'method', label: 'Paid by', type: 'select', options: [['cash', 'Cash (from the counter)'], ['bank', 'Bank transfer']] },
+        { name: 'note', label: 'Note', placeholder: 'e.g. advance, full salary' }] });
+      if (!r) return;
+      await api('POST', '/api/salary-payments', { employee_id: e.id, month: p.month, ...r }); toast('Payment recorded'); RENDER.staff();
+    });
+    $('[data-a=adj]', tr).onclick = guard(async () => {
+      const r = await dlg({ title: `Bonus / deduction · ${e.full_name}`, ok: 'Save', fields: [
+        { name: 'bonus', label: 'Bonus / overtime', type: 'number', value: 0 }, { name: 'deduction', label: 'Deduction (absence, loss…)', type: 'number', value: 0 },
+        { name: 'note', label: 'Reason' }] });
+      if (!r) return;
+      await api('POST', '/api/salary-payments', { employee_id: e.id, month: p.month, amount: 0, ...r }); toast('Saved'); RENDER.staff();
+    });
+    const h = $('[data-a=hist]', tr); if (h) h.onclick = () => $(`[data-hist="${e.id}"]`).classList.toggle('hidden');
+  });
+  $$('[data-del]', $('#stBody')).forEach((b) => (b.onclick = guard(async () => {
+    if (!(await dlg({ title: 'Delete this entry?', ok: 'Delete', danger: true }))) return;
+    await api('DELETE', '/api/salary-payments/' + b.dataset.del); RENDER.staff();
+  })));
+}
+
+// ================= EXPENSES (admin) =================
+RENDER.expenses = guard(async () => {
+  const v = $('#view-expenses');
+  const from = state.eFrom || thisMonth() + '-01', to = state.eTo || today();
+  const r = await api('GET', `/api/expenses?from=${from}&to=${to}`);
+  const byCat = {}; r.expenses.forEach((x) => (byCat[x.category] = (byCat[x.category] || 0) + x.amount));
+  v.innerHTML = `<h2>Expenses</h2>
+    <div class="panel"><h3>Add expense</h3><form id="expForm" class="form-grid">
+      <label>Date<input name="exp_date" type="date" value="${today()}"></label>
+      <label>Category<select name="category">${r.categories.map((c) => `<option>${c}</option>`).join('')}</select></label>
+      <label>Description<input name="description" placeholder="e.g. LESCO bill November"></label>
+      <label>Amount<input name="amount" type="number" min="1" required></label>
+      <label>Paid by<select name="method"><option value="cash">Cash</option><option value="card">Card</option><option value="bank">Bank</option></select></label>
+      <button class="btn primary">+ Add</button></form></div>
+    <div class="inline-form"><label>From <input type="date" id="eFrom" value="${from}"></label><label>To <input type="date" id="eTo" value="${to}"></label><button class="btn" id="eGo">Show</button></div>
+    <div class="tiles">${tile('Total', money(r.total), 'hl')}${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([c, a]) => tile(esc(c), money(a))).join('')}</div>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Date</th><th>Category</th><th>Description</th><th class="n">Amount</th><th>Paid by</th><th>By</th><th></th></tr></thead><tbody>
+    ${r.expenses.map((x) => `<tr><td>${x.exp_date}</td><td>${esc(x.category)}</td><td>${esc(x.description || '')}</td><td class="n">${money(x.amount)}</td><td>${x.method}</td><td>${esc(x.created_by_name || '')}</td>
+      <td><button class="btn small danger" data-del="${x.id}">Delete</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">No expenses in these dates</td></tr>'}</tbody></table></div>`;
+  $('#expForm').onsubmit = guard(async (e) => { e.preventDefault(); await api('POST', '/api/expenses', Object.fromEntries(new FormData(e.target).entries())); toast('Expense added'); RENDER.expenses(); });
+  $('#eGo').onclick = () => { state.eFrom = $('#eFrom').value; state.eTo = $('#eTo').value; RENDER.expenses(); };
+  $$('[data-del]', v).forEach((b) => (b.onclick = guard(async () => {
+    if (!(await dlg({ title: 'Delete this expense?', ok: 'Delete', danger: true }))) return;
+    await api('DELETE', '/api/expenses/' + b.dataset.del); RENDER.expenses();
+  })));
+});
+
+// ================= CASH & CARD (admin) =================
+RENDER.cash = guard(async () => {
+  const day = state.cashDay || today();
+  const c = await api('GET', '/api/cash-day?day=' + day);
+  const diff = c.difference;
+  $('#view-cash').innerHTML = `<h2>Day closing (cash & card)</h2>
+    <div class="inline-form"><label>Day <input type="date" id="cDay" value="${day}"></label>
+      ${c.closed_at ? `<span class="pill ok">Closed by ${esc(c.closed_by_name || '')} at ${c.closed_at.slice(11, 16)}</span>` : '<span class="pill warn">Not closed yet</span>'}</div>
+    <div class="grid2">
+      <div class="panel"><h3>Cash drawer</h3>
+        <table class="tbl pnl"><tbody>
+          <tr><td>Opening cash (in drawer at start)</td><td class="n"><input id="cOpen" type="number" min="0" value="${c.opening_cash}" style="width:130px"></td></tr>
+          <tr><td>+ Cash sales (${c.paid_orders} paid orders)</td><td class="n">${money(c.cash_sales)}</td></tr>
+          <tr><td>− Expenses paid in cash</td><td class="n">${money(c.cash_expenses)}</td></tr>
+          <tr><td>− Salaries paid in cash</td><td class="n">${money(c.cash_salaries)}</td></tr>
+          <tr><td>− Refunds paid in cash</td><td class="n">${money(c.cash_refunds)}</td></tr>
+          <tr class="sum"><td>Cash that should be in the drawer</td><td class="n">${money(c.expected_cash)}</td></tr>
+          <tr><td>Cash actually counted</td><td class="n"><input id="cCount" type="number" min="0" value="${c.counted_cash ?? ''}" placeholder="count it" style="width:130px"></td></tr>
+          <tr class="big"><td>${diff == null ? 'Difference' : diff === 0 ? 'Balanced' : diff < 0 ? 'Short' : 'Over'}</td><td class="n ${diff < 0 ? 'neg' : 'pos'}">${diff == null ? '—' : money(diff)}</td></tr>
+        </tbody></table>
+        <label class="muted" style="display:block;margin:10px 0">Note<input id="cNote" value="${esc(c.note || '')}" style="width:100%"></label>
+        <div class="row"><button class="btn" id="cSaveOpen">Save opening cash</button><button class="btn primary" id="cClose">Save count &amp; close day</button></div>
+      </div>
+      <div class="panel"><h3>Card & online</h3>
+        <table class="tbl pnl"><tbody>
+          <tr><td>Card payments (check against the card machine)</td><td class="n">${money(c.card_sales)}</td></tr>
+          <tr><td>Online payments (JazzCash / Easypaisa / bank)</td><td class="n">${money(c.online_sales)}</td></tr>
+          <tr><td>Expenses paid by card or bank</td><td class="n">${money(c.other_expenses)}</td></tr>
+          <tr><td>Salaries paid by bank</td><td class="n">${money(c.other_salaries)}</td></tr>
+          <tr class="sum"><td>Total sales today (all methods)</td><td class="n">${money(c.cash_sales + c.card_sales + c.online_sales)}</td></tr>
+        </tbody></table></div>
+    </div>`;
+  $('#cDay').onchange = (e) => { state.cashDay = e.target.value; RENDER.cash(); };
+  $('#cSaveOpen').onclick = guard(async () => { await api('PUT', '/api/cash-day', { day, opening_cash: $('#cOpen').value || 0, note: $('#cNote').value }); toast('Opening cash saved'); RENDER.cash(); });
+  $('#cClose').onclick = guard(async () => {
+    if ($('#cCount').value === '') throw new Error('Count the cash and enter the amount first');
+    await api('PUT', '/api/cash-day', { day, opening_cash: $('#cOpen').value || 0, counted_cash: $('#cCount').value, note: $('#cNote').value }); toast('Day closed'); RENDER.cash();
+  });
+});
+
+// ================= MONTHLY AUDIT REPORT (admin) =================
+RENDER.report = guard(async () => {
+  const month = state.repMonth || thisMonth();
+  const r = await api('GET', '/api/reports/monthly?month=' + month);
+  const s = r.sales, w = r.warehouse, p = r.pnl;
+  const typeRow = (t) => { const b = s.by_type.find((x) => x.order_type === t) || { orders: 0, amount: 0 }; return `<tr><td>${TYPE_LABEL[t]}</td><td class="n">${b.orders}</td><td class="n">${money(b.amount)}</td></tr>`; };
+  const maxD = Math.max(1, ...r.daily.map((d) => d.sales));
+  $('#view-report').innerHTML = `
+    <div class="row-between no-print"><h2>Monthly audit report</h2>
+      <div class="row"><input type="month" id="rMonth" value="${month}"><button class="btn primary" id="rPrint">Print / save as PDF</button></div></div>
+    <div class="report-head">${r.settings.logo ? `<img src="${esc(r.settings.logo)}" alt="">` : ''}<div><h2 style="margin:0">${esc(r.settings.restaurant_name)} · ${monthName(month)}</h2>
+      <div class="muted">${esc(r.settings.address)} · generated ${r.generated_at}</div></div></div>
+
+    <div class="tiles">
+      ${tile('Net sales (excl. tax)', money(p.revenue), 'hl')}${tile('Orders', s.orders)}${tile('Warehouse used + waste', money(p.cogs))}
+      ${tile('Salaries paid', money(p.salaries))}${tile('Expenses', money(p.expenses))}
+      ${tile(p.net_profit < 0 ? 'Net loss' : 'Net profit', `<span class="${p.net_profit < 0 ? 'neg' : 'pos'}">${money(p.net_profit)}</span>`, 'yl')}
+    </div>
+
+    <div class="grid2">
+      <div class="panel"><h3>Profit &amp; loss</h3><table class="tbl pnl"><tbody>
+        <tr><td>Sales collected (incl. tax)</td><td class="n">${money(s.net)}</td></tr>
+        <tr><td>− Tax collected</td><td class="n">${money(s.tax)}</td></tr>
+        <tr><td>− Refunds (${s.refund_count}, excluding their tax)</td><td class="n">${money(s.refunds - s.refunds_tax)}</td></tr>
+        <tr class="sum"><td>Revenue</td><td class="n">${money(p.revenue)}</td></tr>
+        <tr><td>− Warehouse stock used in kitchen</td><td class="n">${money(w.used)}</td></tr>
+        <tr><td>− Stock wasted</td><td class="n">${money(w.waste)}</td></tr>
+        <tr class="sum"><td>Gross profit</td><td class="n">${money(p.gross_profit)}</td></tr>
+        <tr><td>− Staff salaries paid</td><td class="n">${money(p.salaries)}</td></tr>
+        <tr><td>− Other expenses</td><td class="n">${money(p.expenses)}</td></tr>
+        <tr class="big"><td>${p.net_profit < 0 ? 'Net loss' : 'Net profit'}</td><td class="n ${p.net_profit < 0 ? 'neg' : 'pos'}">${money(p.net_profit)}</td></tr>
+        <tr><td>Net margin</td><td class="n">${p.margin}%</td></tr>
+        <tr><td>Food cost (stock used ÷ revenue)</td><td class="n">${p.food_cost_pct}%</td></tr>
+      </tbody></table></div>
+
+      <div class="panel"><h3>Sales &amp; orders</h3><table class="tbl"><thead><tr><th>Order type</th><th class="n">Orders</th><th class="n">Amount</th></tr></thead><tbody>
+        ${typeRow('dine_in')}${typeRow('takeaway')}${typeRow('delivery')}</tbody>
+        <tfoot><tr><td>Total paid orders</td><td class="n">${s.orders}</td><td class="n">${money(s.net)}</td></tr></tfoot></table>
+        <table class="tbl pnl" style="margin-top:10px"><tbody>
+          <tr><td>Gross (menu prices)</td><td class="n">${money(s.gross)}</td></tr><tr><td>Discounts given</td><td class="n">${money(s.discount)}</td></tr>
+          <tr><td>Delivery charges</td><td class="n">${money(s.delivery_charges)}</td></tr><tr><td>Average order</td><td class="n">${money(s.avg_order)}</td></tr>
+          <tr><td>Cancelled orders</td><td class="n">${s.cancelled_orders} (${money(s.cancelled_amount)})</td></tr>
+          <tr class="sum"><td>Cash received</td><td class="n">${money(s.cash)}</td></tr><tr><td>Card</td><td class="n">${money(s.card)}</td></tr><tr><td>Online</td><td class="n">${money(s.online)}</td></tr>
+        </tbody></table></div>
+    </div>
+
+    <div class="panel"><h3>Warehouse · what came in and what was used</h3>
+      <div class="tiles">${tile('Purchased (stock in)', money(w.purchases))}${tile('Used in kitchen', money(w.used), 'hl')}${tile('Wasted', money(w.waste))}${tile('Stock value now', money(w.stock_value_now))}</div>
+      <div class="scroll"><table class="tbl"><thead><tr><th>Item</th><th class="n">Received</th><th class="n">Received value</th><th class="n">Used</th><th class="n">Used value</th><th class="n">Waste</th><th class="n">Waste value</th><th class="n">In stock now</th></tr></thead><tbody>
+      ${w.items.map((x) => `<tr><td>${esc(x.code)} · ${esc(x.name)}</td><td class="n">${fmt(x.in_qty)} ${esc(x.unit)}</td><td class="n">${money(x.in_value)}</td><td class="n">${fmt(x.used_qty)} ${esc(x.unit)}</td>
+        <td class="n"><b>${money(x.used_value)}</b></td><td class="n">${fmt(x.waste_qty)} ${esc(x.unit)}</td><td class="n">${money(x.waste_value)}</td><td class="n">${fmt(x.stock_now)} ${esc(x.unit)}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No warehouse activity</td></tr>'}
+      </tbody><tfoot><tr><td>Total</td><td></td><td class="n">${money(w.purchases)}</td><td></td><td class="n">${money(w.used)}</td><td></td><td class="n">${money(w.waste)}</td><td class="n">${money(w.stock_value_now)}</td></tr></tfoot></table></div></div>
+
+    <div class="grid2">
+      <div class="panel"><h3>Salaries</h3><div class="scroll"><table class="tbl"><thead><tr><th>Employee</th><th class="n">Payable</th><th class="n">Paid</th><th class="n">Remaining</th></tr></thead><tbody>
+        ${r.salaries.employees.map((e) => `<tr><td>${esc(e.full_name)}<div class="muted">${esc(e.position || '')}</div></td><td class="n">${money(e.payable)}</td><td class="n">${money(e.paid)}</td><td class="n">${money(e.remaining)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No employees</td></tr>'}
+        </tbody><tfoot><tr><td>Total</td><td class="n">${money(r.salaries.totals.payable)}</td><td class="n">${money(r.salaries.totals.paid)}</td><td class="n">${money(r.salaries.totals.remaining)}</td></tr></tfoot></table></div>
+        <p class="muted">Profit counts salaries actually paid. Anything still unpaid is shown as remaining.</p></div>
+      <div class="panel"><h3>Expenses by category</h3><table class="tbl"><tbody>
+        ${r.expenses.by_category.map((x) => `<tr><td>${esc(x.category)} <span class="muted">(${x.n})</span></td><td class="n">${money(x.amount)}</td></tr>`).join('') || '<tr><td class="empty">No expenses</td></tr>'}
+        </tbody><tfoot><tr><td>Total</td><td class="n">${money(r.expenses.total)}</td></tr></tfoot></table></div>
+    </div>
+
+    <div class="panel"><h3>Day by day</h3><div class="scroll"><table class="tbl"><thead><tr><th>Day</th><th class="n">Orders</th><th></th><th class="n">Sales</th><th class="n">Stock used</th><th class="n">Expenses</th></tr></thead><tbody>
+      ${r.daily.map((d) => `<tr><td>${new Date(d.day + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}</td><td class="n">${d.orders}</td>
+        <td style="width:30%"><div class="bars"><div class="track"><div class="fill" style="width:${(d.sales / maxD) * 100}%"></div></div></div></td>
+        <td class="n">${money(d.sales)}</td><td class="n">${money(d.stock_used)}</td><td class="n">${money(d.expenses)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No activity this month</td></tr>'}
+    </tbody></table></div></div>
+
+    <div class="panel"><h3>Best-selling items</h3><div class="scroll"><table class="tbl"><thead><tr><th>Code</th><th>Item</th><th class="n">Qty sold</th><th class="n">Amount</th></tr></thead><tbody>
+      ${r.topItems.map((t) => `<tr><td>${esc(t.item_code)}</td><td>${esc(t.item_name)}</td><td class="n">${t.qty}</td><td class="n">${money(t.amount)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">—</td></tr>'}
+    </tbody></table></div></div>`;
+  $('#rMonth').onchange = (e) => { state.repMonth = e.target.value; RENDER.report(); };
+  $('#rPrint').onclick = () => doPrint('p-report');
+});
+
+// ================= KITCHEN DISPLAY (KDS) =================
+let kdsTimer = null, kdsSeen = null;
+function beep() { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = 0.15; o.start(); o.stop(a.currentTime + 0.25); } catch {} }
+const mins = (from, now) => Math.max(0, Math.round((new Date(now.replace(' ', 'T')) - new Date(from.replace(' ', 'T'))) / 60000));
+RENDER.kitchen = async () => {
+  clearInterval(kdsTimer);
+  await drawKds();
+  kdsTimer = setInterval(() => { if ($('#view-kitchen').classList.contains('active')) drawKds(); else clearInterval(kdsTimer); }, 5000);
+};
+const drawKds = guard(async () => {
+  const v = $('#view-kitchen');
+  const fixed = state.user.role === 'kitchen' && state.user.station_id;
+  const d = await api('GET', '/api/kds' + (!fixed && state.kdsStation ? '?station=' + state.kdsStation : ''));
+  const ids = d.tickets.map((t) => t.id);
+  if (kdsSeen && ids.some((i) => !kdsSeen.includes(i))) beep();
+  kdsSeen = ids;
+  const stName = d.station ? (d.stations.find((s) => s.id === d.station) || {}).name : 'All stations';
+  const cols = [['New', d.tickets.filter((t) => t.status === 'new')], ['Cooking', d.tickets.filter((t) => ['accepted', 'preparing'].includes(t.status))], ['Ready', d.tickets.filter((t) => t.status === 'ready')]];
+  const card = (k) => {
+    const age = mins(k.created_at, d.now), late = age >= d.late_min ? 'late' : age >= d.late_min / 2 ? 'warn' : '';
+    const onlyCancel = k.lines.every((l) => l.action === 'CANCEL');
+    const head = k.order_type === 'dine_in' ? `Table ${k.table_no}` : `${TYPE_LABEL[k.order_type]} · token ${k.token_no || ''}`;
+    const next = onlyCancel ? [['done', 'Got it']] : { new: [['preparing', 'Start cooking']], accepted: [['preparing', 'Start cooking']], preparing: [['ready', 'Ready']], ready: [['done', 'Served / bump'], ['recall', 'Recall']] }[k.status];
+    return `<div class="kcard ${late} ${onlyCancel ? 'cancelcard' : ''}" data-id="${k.id}">
+      <div class="khead"><b>${esc(head)}</b><span class="ktime">${age} min</span></div>
+      <div class="muted small">#${k.order_id} · ticket ${k.revision}${k.kind === 'change' ? ' <b class="chg">CHANGE</b>' : ''} · ${esc(k.station)} · ${esc(k.waiter || '')}</div>
+      ${k.lines.map((l) => `<div class="kline ${l.action === 'CANCEL' ? 'kcancel' : ''}"><span class="kq">${l.action === 'CANCEL' ? '−' : ''}${l.qty}</span>
+        <div><b>${l.action === 'CANCEL' ? 'CANCEL ' : ''}${esc(l.item_name)}</b>${l.name_ur ? ` <span dir="rtl" lang="ur" class="ur">${esc(l.name_ur)}</span>` : ''}
+        ${l.modifiers.map((m) => `<div class="kmod">+ ${esc(m.name)}</div>`).join('')}${l.note ? `<div class="knote">${esc(l.note)}</div>` : ''}</div></div>`).join('')}
+      ${k.order_note ? `<div class="knote">Order: ${esc(k.order_note)}</div>` : ''}
+      ${k.other_stations.length ? `<div class="muted small">Also: ${esc(k.other_stations.join(', '))}</div>` : ''}
+      <div class="row">${next.map(([s, l]) => `<button class="btn small ${s === 'ready' || s === 'done' ? 'accent' : s === 'recall' ? 'ghost' : 'primary'}" data-s="${s}">${l}</button>`).join('')}
+        <button class="btn small ghost" data-p="1">Print</button></div></div>`;
+  };
+  v.innerHTML = `<div class="row-between"><h2>Kitchen · ${esc(stName)}</h2>
+      <div class="row">${fixed ? '' : `<select id="kSt"><option value="">All stations</option>${d.stations.map((s) => `<option value="${s.id}" ${s.id === d.station ? 'selected' : ''}>${esc(s.kitchen)} · ${esc(s.name)}</option>`).join('')}</select>`}
+      <button class="btn" id="kSold">Sold-out items</button></div></div>
+    ${d.failed_prints.length ? `<div class="banner bad">Printer problem: ${d.failed_prints.length} ticket(s) did not print (${esc(d.failed_prints[0].error || '')}). Use Print on the ticket.</div>` : ''}
+    <div class="tomake"><b>To make now:</b> ${d.to_make.map((x) => `<span class="pill big">${x.qty} × ${esc(x.name)}</span>`).join('') || '<span class="muted">nothing waiting</span>'}</div>
+    <div class="kds">${cols.map(([t, list]) => `<div class="col"><h3>${t}<span class="pill">${list.length}</span></h3>${list.map(card).join('') || '<div class="empty small">None</div>'}</div>`).join('')}</div>
+    <p class="muted small">Refreshes every 5 seconds. A ticket turns amber at ${Math.round(d.late_min / 2)} minutes and red at ${d.late_min}.</p>`;
+  const sel = $('#kSt', v); if (sel) sel.onchange = () => { state.kdsStation = sel.value; kdsSeen = null; drawKds(); };
+  $('#kSold', v).onclick = soldOutPanel;
+  $$('.kcard', v).forEach((c) => {
+    $$('[data-s]', c).forEach((b) => (b.onclick = guard(async () => { await api('POST', `/api/kds/${c.dataset.id}/status`, { status: b.dataset.s }); drawKds(); })));
+    $('[data-p]', c).onclick = guard(async () => showKot(await api('GET', '/api/kots/' + c.dataset.id)));
+  });
+});
+const soldOutPanel = guard(async () => {
+  const items = await api('GET', '/api/items');
+  const st = state.user.role === 'kitchen' && state.user.station_id ? state.user.station_id : Number(state.kdsStation) || null;
+  const list = items.filter((i) => !st || i.station_id === st);
+  await dlg({ title: 'Sold-out items', ok: 'Done', msg: 'Tap to mark an item sold out or back on sale. Every till updates.',
+    html: `<div class="soldlist">${list.map((i) => `<label class="opt"><input type="checkbox" data-so="${i.id}" ${i.sold_out ? 'checked' : ''}> <span>${esc(i.name)}</span><b>${i.sold_out ? 'Sold out' : ''}</b></label>`).join('')}</div>`,
+    onRender(f) { $$('[data-so]', f).forEach((x) => (x.onchange = guard(async () => { await api('POST', `/api/items/${x.dataset.so}/sold-out`, { sold_out: x.checked }); x.parentElement.querySelector('b').textContent = x.checked ? 'Sold out' : ''; }))); } });
+  state.items = await api('GET', '/api/items');
+});
+
+// ================= MENU ITEMS (manager) =================
+// Option groups are edited as text, one group per line:  Spice | required | 1 | Mild:0, Medium:0, Hot:0
+const groupsToText = (g) => (g || []).map((x) => `${x.name} | ${x.required ? 'required' : 'optional'} | ${x.max || 0} | ${x.options.map((o) => `${o.name}:${o.price}`).join(', ')}`).join('\n');
+function textToGroups(t) {
+  return t.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
+    const [name, req, max, opts] = l.split('|').map((x) => (x || '').trim());
+    if (!opts) throw new Error(`Option line needs 4 parts separated by | : "${l}"`);
+    return { name, required: /^req/i.test(req), max: Number(max) || 0, options: opts.split(',').map((o) => { const [n, p] = o.split(':'); return { name: n.trim(), price: Number(p) || 0 }; }) };
+  });
+}
+RENDER.menu = guard(async () => {
+  const v = $('#view-menu');
+  const [all, stations, locs] = await Promise.all([api('GET', '/api/items?all=1'), api('GET', '/api/stations'), api('GET', '/api/locations')]);
+  const kitchens = locs.filter((l) => l.active && l.kind === 'kitchen');
+  state.items = all.filter((i) => i.active);
+  const stOpts = (sel) => stations.filter((s) => s.active).map((s) => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.kitchen)} · ${esc(s.name)}</option>`).join('');
+  const q = (state.menuQ || '').toLowerCase();
+  const rows = all.filter((i) => (state.menuHidden || i.active) && (!q || [i.name, i.code, i.category, i.name_ur || ''].some((x) => x.toLowerCase().includes(q))));
+  v.innerHTML = `<h2>Menu items</h2>
+    <div class="panel"><h3>Add item</h3><form id="itemForm" class="form-grid">
+      <label>Name<input name="name" required placeholder="e.g. Broast Quarter"></label><label>Urdu name<input name="name_ur" dir="rtl" lang="ur" placeholder="بروسٹ"></label>
+      <label>Category<input name="category" list="catList" placeholder="Broast, Burgers…"></label><datalist id="catList">${[...new Set(all.map((i) => i.category))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+      <label>Price<input name="price" type="number" min="0" required></label><label>Kitchen station<select name="station_id">${stOpts()}</select></label>
+      <button class="btn primary">+ Add item</button></form>
+      <p class="muted small">Codes are automatic (SB-0001…). Add sizes, spice levels and add-ons with the Options button. Hiding an item keeps old bills correct. A new price never changes an old bill.</p></div>
+    <div class="row-between"><input id="invSearch" class="search narrow" placeholder="Search…" value="${esc(state.menuQ || '')}"><label class="muted"><input type="checkbox" id="invShowHidden" ${state.menuHidden ? 'checked' : ''}> Show hidden items</label></div>
+    <div class="scroll" style="margin-top:10px"><table class="tbl"><thead><tr><th>Code</th><th>Name</th><th>Urdu</th><th>Category</th><th>Price</th><th>Station</th><th>Status</th><th></th></tr></thead><tbody>
+    ${rows.map((i) => `<tr class="${i.active ? '' : 'off'}" data-id="${i.id}"><td><b>${esc(i.code)}</b></td>
+      <td><input data-f="name" value="${esc(i.name)}"></td><td><input data-f="name_ur" dir="rtl" lang="ur" value="${esc(i.name_ur || '')}"></td><td><input data-f="category" value="${esc(i.category)}"></td>
+      <td><input data-f="price" type="number" value="${i.price}" style="width:90px"></td><td><select data-f="station_id">${stOpts(i.station_id)}</select></td>
+      <td>${!i.active ? 'Hidden' : i.sold_out ? '<span class="pill bad">Sold out</span>' : 'On sale'}${i.modifiers.length ? `<div class="muted small">${i.modifiers.length} option group(s)</div>` : ''}</td>
+      <td class="row"><button class="btn small" data-a="save">Save</button><button class="btn small" data-a="opts">Options</button><button class="btn small" data-a="recipe">Recipe</button>
+        <button class="btn small" data-a="sold">${i.sold_out ? 'Back on sale' : 'Sold out'}</button><button class="btn small ${i.active ? 'danger' : ''}" data-a="toggle">${i.active ? 'Hide' : 'Show'}</button></td></tr>`).join('')
+      || '<tr><td colspan="8" class="empty">No items yet. Add them above.</td></tr>'}</tbody></table></div>
+    <div class="panel mt"><h3>Kitchens &amp; stations</h3>
+      <p class="muted small">Every item belongs to a station. Each order splits into one kitchen ticket per station. Give a station a network printer (IP address, port 9100) and its tickets print there automatically; otherwise the kitchen screen shows them and can print them. Recipes take ingredients out of the kitchen store the station is linked to.</p>
+      <div class="scroll"><table class="tbl"><thead><tr><th>Kitchen</th><th>Station</th><th>Takes stock from</th><th>Printer IP</th><th>Port</th><th>Status</th><th></th></tr></thead><tbody>
+      ${stations.map((s) => `<tr class="${s.active ? '' : 'off'}" data-st="${s.id}"><td><input data-f="kitchen" value="${esc(s.kitchen)}"></td><td><input data-f="name" value="${esc(s.name)}"></td>
+        <td><select data-f="location_id">${kitchens.map((k) => `<option value="${k.id}" ${k.id === s.location_id ? 'selected' : ''}>${esc(k.name)}</option>`).join('')}</select></td>
+        <td><input data-f="printer_ip" value="${esc(s.printer_ip || '')}" placeholder="e.g. 192.168.1.50"></td><td><input data-f="printer_port" type="number" value="${s.printer_port}" style="width:80px"></td>
+        <td>${s.active ? 'Open' : 'Closed'}</td><td class="row"><button class="btn small" data-a="save">Save</button><button class="btn small ${s.active ? 'danger' : ''}" data-a="toggle">${s.active ? 'Close' : 'Reopen'}</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <form id="stForm" class="inline-form mt"><input name="kitchen" placeholder="Kitchen (e.g. Tandoor)" required><input name="name" placeholder="Station (e.g. Naan oven)" required>
+        <input name="printer_ip" placeholder="Printer IP (optional)"><button class="btn primary">+ Add station</button></form></div>`;
+  $('#itemForm').onsubmit = guard(async (e) => { e.preventDefault(); const it = await api('POST', '/api/items', Object.fromEntries(new FormData(e.target).entries())); toast(`${it.name} added · code ${it.code}`); RENDER.menu(); });
+  $('#invSearch').oninput = (e) => { state.menuQ = e.target.value; clearTimeout(state._mq); state._mq = setTimeout(() => { RENDER.menu().then(() => { const s = $('#invSearch'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }); }, 300); };
+  $('#invShowHidden').onchange = (e) => { state.menuHidden = e.target.checked; RENDER.menu(); };
+  $$('tr[data-id]', v).forEach((tr) => {
+    const id = tr.dataset.id, it = all.find((x) => x.id == id), val = (f) => $(`[data-f=${f}]`, tr).value;
+    $('[data-a=save]', tr).onclick = guard(async () => { await api('PUT', '/api/items/' + id, { name: val('name'), name_ur: val('name_ur'), category: val('category'), price: Number(val('price')), station_id: val('station_id') }); toast('Item saved'); RENDER.menu(); });
+    $('[data-a=toggle]', tr).onclick = guard(async () => { await api('PUT', '/api/items/' + id, { active: !it.active }); RENDER.menu(); });
+    $('[data-a=sold]', tr).onclick = guard(async () => { await api('POST', `/api/items/${id}/sold-out`, { sold_out: !it.sold_out }); RENDER.menu(); });
+    $('[data-a=recipe]', tr).onclick = guard(() => editRecipe(it));
+    $('[data-a=opts]', tr).onclick = guard(async () => {
+      const r = await dlg({ title: `Options · ${it.name}`, ok: 'Save options',
+        msg: 'One group per line: name | required or optional | how many can be chosen (0 = any) | choice:extra price, choice:extra price',
+        html: `<textarea name="t" rows="6" style="width:100%;font-family:ui-monospace,monospace;font-size:13px" placeholder="Size | required | 1 | Regular:0, Large:150&#10;Spice | required | 1 | Mild:0, Medium:0, Hot:0&#10;Extras | optional | 0 | Cheese slice:80, Jalapenos:50">${esc(groupsToText(it.modifiers))}</textarea>` });
+      if (!r) return;
+      await api('PUT', '/api/items/' + id, { modifiers: textToGroups(r.t) }); toast('Options saved'); RENDER.menu();
+    });
+  });
+  $$('tr[data-st]', v).forEach((tr) => {
+    const id = tr.dataset.st, s = stations.find((x) => x.id == id), val = (f) => $(`[data-f=${f}]`, tr).value;
+    $('[data-a=save]', tr).onclick = guard(async () => { await api('PUT', '/api/stations/' + id, { kitchen: val('kitchen'), name: val('name'), location_id: val('location_id'), printer_ip: val('printer_ip'), printer_port: val('printer_port') }); toast('Station saved'); RENDER.menu(); });
+    $('[data-a=toggle]', tr).onclick = guard(async () => { await api('PUT', '/api/stations/' + id, { active: !s.active }); RENDER.menu(); });
+  });
+  $('#stForm').onsubmit = guard(async (e) => { e.preventDefault(); await api('POST', '/api/stations', Object.fromEntries(new FormData(e.target).entries())); toast('Station added'); RENDER.menu(); });
+});
+
+// ================= AUDIT LOG (manager) =================
+const ACTION_LABEL = { order_created: 'Order created', cancel_sent_items: 'Sent items cancelled', discount_override: 'Discount above limit', payment: 'Payment', order_cancelled: 'Order cancelled',
+  refund: 'Refund', receipt_reprint: 'Receipt reprinted', approval_failed: 'Wrong manager PIN', price_changed: 'Price changed', item_sold_out: 'Marked sold out', item_back_on_sale: 'Back on sale',
+  user_created: 'User created', user_changed: 'User changed', settings_changed: 'Settings changed', day_closed: 'Day closed', expense_deleted: 'Expense deleted', salary_entry_deleted: 'Salary entry deleted' };
+RENDER.audit = guard(async () => {
+  const from = state.auFrom || today(), to = state.auTo || today(), act = state.auAct || '';
+  const r = await api('GET', `/api/audit?from=${from}&to=${to}${act ? '&action=' + encodeURIComponent(act) : ''}`);
+  const v = $('#view-audit');
+  v.innerHTML = `<h2>Activity log</h2><p class="muted">Every sensitive action, who did it, who approved it and why. Nobody can edit or delete these entries, including the owner.</p>
+    <div class="inline-form"><label>From <input type="date" id="auFrom" value="${from}"></label><label>To <input type="date" id="auTo" value="${to}"></label>
+      <select id="auAct"><option value="">All actions</option>${['refund', 'cancel', 'discount', 'reprint', 'approval_failed', 'price', 'sold_out', 'payment', 'user', 'stock', 'day_closed'].map((a) => `<option ${a === act ? 'selected' : ''}>${a}</option>`).join('')}</select>
+      <button class="btn" id="auGo">Show</button></div>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Record</th><th>Details</th><th>Reason</th><th>Approved by</th></tr></thead><tbody>
+    ${r.rows.map((x) => `<tr class="${/approval_failed|refund|cancel|discount|reprint/.test(x.action) ? 'low' : ''}"><td>${x.at}</td><td>${esc(x.user_name || '')}</td><td>${esc(ACTION_LABEL[x.action] || x.action.replace(/_/g, ' '))}</td>
+      <td>${x.entity ? esc(x.entity) + (x.entity_id ? ' #' + x.entity_id : '') : ''}</td><td class="small" style="max-width:340px">${esc(x.details ? JSON.stringify(x.details).slice(0, 220) : '')}</td>
+      <td>${esc(x.reason || '')}</td><td>${esc(x.approver_name || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Nothing recorded in these dates</td></tr>'}</tbody></table></div>`;
+  $('#auGo').onclick = () => { state.auFrom = $('#auFrom').value; state.auTo = $('#auTo').value; state.auAct = $('#auAct').value; RENDER.audit(); };
+});
+
+// ================= USERS (owner) =================
+RENDER.users = guard(async () => {
+  const [users, stations] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/stations')]);
+  const v = $('#view-users');
+  const roleOpts = (sel) => Object.entries(ROLE_LABEL).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');
+  const stOpts = (sel) => `<option value="">All stations</option>` + stations.filter((s) => s.active).map((s) => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
+  v.innerHTML = `<h2>Users &amp; logins</h2>
+    <div class="panel"><table class="tbl small"><tbody>
+      <tr><td><b>Owner</b></td><td>Everything, including users, settings and salaries</td></tr>
+      <tr><td><b>Manager</b></td><td>Approves voids, refunds and big discounts with a PIN · menu, stock, expenses, cash, reports, audit log</td></tr>
+      <tr><td><b>Cashier</b></td><td>Dine-in tables, payments, receipts. Needs a manager PIN for cancels, refunds and big discounts</td></tr>
+      <tr><td><b>Waiter</b></td><td>Opens tables and sends rounds to the kitchen. Cannot take payment</td></tr>
+      <tr><td><b>Delivery / Takeaway</b></td><td>Its own counter board for takeaway and delivery, riders, payments</td></tr>
+      <tr><td><b>Kitchen</b></td><td>Kitchen screen only (no prices). Can be tied to one station</td></tr>
+      <tr><td><b>Warehouse</b></td><td>Stock only</td></tr></tbody></table>
+      <p class="muted small">Managers and the admin need a PIN (4 to 6 digits) to approve on someone else's screen.</p></div>
+    <form id="userForm" class="inline-form">
+      <input name="full_name" placeholder="Full name" required><input name="username" placeholder="Username" required>
+      <input name="password" type="password" placeholder="Password" required><select name="role">${roleOpts('cashier')}</select>
+      <input name="pin" placeholder="PIN (managers)" inputmode="numeric" style="width:130px"><button class="btn primary">+ Add user</button></form>
+    <div class="scroll"><table class="tbl"><thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Station</th><th>PIN</th><th>Status</th><th></th></tr></thead><tbody>
+    ${users.map((u) => `<tr class="${u.active ? '' : 'off'}" data-id="${u.id}"><td>${esc(u.full_name)}</td><td>${esc(u.username)}</td>
+      <td>${u.id === state.user.id ? `<span class="pill">${ROLE_LABEL[u.role]}</span>` : `<select data-a="role">${roleOpts(u.role)}</select>`}</td>
+      <td>${u.role === 'kitchen' ? `<select data-a="station">${stOpts(u.station_id)}</select>` : ''}</td><td>${u.has_pin ? 'set' : '—'}</td><td>${u.active ? 'Active' : 'Disabled'}</td>
+      <td class="row"><button class="btn small" data-a="pw">Reset password</button><button class="btn small" data-a="pin">Set PIN</button>
+        ${u.id !== state.user.id ? `<button class="btn small ${u.active ? 'danger' : ''}" data-a="toggle">${u.active ? 'Disable' : 'Enable'}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#userForm').onsubmit = guard(async (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target).entries()); if (!b.pin) delete b.pin; await api('POST', '/api/users', b); toast('User added'); RENDER.users(); });
+  $$('tr[data-id]', v).forEach((tr) => {
+    const id = tr.dataset.id, u = users.find((x) => x.id == id);
+    $('[data-a=pw]', tr).onclick = guard(async () => {
+      const r = await dlg({ title: `New password for ${u.username}`, fields: [{ name: 'p', label: 'New password', type: 'password' }], ok: 'Reset' });
+      if (r && r.p) { await api('PUT', '/api/users/' + id, { password: r.p }); toast('Password reset'); }
+    });
+    $('[data-a=pin]', tr).onclick = guard(async () => {
+      const r = await dlg({ title: `PIN for ${u.username}`, msg: 'Used to approve voids, refunds and discounts on other people\'s screens.', fields: [{ name: 'p', label: 'PIN (4 to 6 digits)', type: 'password' }], ok: 'Save PIN' });
+      if (r && r.p) { await api('PUT', '/api/users/' + id, { pin: r.p }); toast('PIN saved'); RENDER.users(); }
+    });
+    const tg = $('[data-a=toggle]', tr); if (tg) tg.onclick = guard(async () => { await api('PUT', '/api/users/' + id, { active: !u.active }); RENDER.users(); });
+    const rl = $('[data-a=role]', tr); if (rl) rl.onchange = guard(async () => { await api('PUT', '/api/users/' + id, { role: rl.value }); toast('Role changed'); RENDER.users(); });
+    const sl = $('[data-a=station]', tr); if (sl) sl.onchange = guard(async () => { await api('PUT', '/api/users/' + id, { station_id: sl.value || null }); toast('Station saved'); });
+  });
+});
+
+// ================= ZYNVERIX: online orders tray =================
+const ONLINE_ROLES = ['admin', 'manager', 'cashier', 'waiter', 'delivery'];
+function startOnlinePoll() {
+  clearInterval(state.onlineTimer);
+  const btn = $('#onlineBtn');
+  if (!ONLINE_ROLES.includes(state.user.role) || !(hasF('qr_ordering') || hasF('online_ordering'))) { btn.classList.add('hidden'); return; }
+  btn.classList.remove('hidden');
+  let seen = null;
+  const poll = async () => {
+    try {
+      const list = await api('GET', '/api/online/pending');
+      state.pending = list;
+      btn.textContent = `Online orders · ${list.length}`; btn.classList.toggle('hot', list.length > 0);
+      const ids = list.map((o) => o.id);
+      if (seen && ids.some((i) => !seen.includes(i))) { beep(); toast('New online order waiting for you to accept'); }
+      seen = ids;
+    } catch {}
+  };
+  poll(); state.onlineTimer = setInterval(poll, 8000);
+  btn.onclick = guard(async () => {
+    const list = await api('GET', '/api/online/pending');
+    if (!list.length) return toast('No online orders waiting');
+    await dlg({ title: `Online orders waiting · ${list.length}`, ok: 'Close',
+      html: list.map((o) => `<div class="panel pend" data-id="${o.id}"><div class="row-between"><b>${o.channel === 'qr' ? `Table ${o.table_no} (QR)` : TYPE_LABEL[o.order_type]} · #${o.id}</b><b>${money(o.total)}</b></div>
+        <div class="muted small">${o.created_at.slice(11, 16)} · ${esc(o.customer_name || '')} ${esc(o.customer_phone || '')}${o.customer_address ? ' · ' + esc(o.customer_address) : ''}</div>
+        ${o.items.map((l) => `<div class="small">${l.qty} × ${esc(l.item_name)}${l.modifiers.length ? ' + ' + esc(l.modifiers.map((m) => m.name).join(', ')) : ''}${l.note ? ` <i>“${esc(l.note)}”</i>` : ''}</div>`).join('')}
+        ${o.note ? `<div class="lnote">${esc(o.note)}</div>` : ''}
+        <div class="row" style="margin-top:6px"><button type="button" class="btn small accent" data-ok-o="${o.id}">Accept &amp; send to kitchen</button><button type="button" class="btn small danger" data-rej="${o.id}">Reject</button></div></div>`).join(''),
+      onRender(f) {
+        $$('[data-ok-o]', f).forEach((b) => (b.onclick = guard(async () => { const r = await api('POST', `/api/online/${b.dataset.okO}/accept`); b.closest('.pend').innerHTML = `<b>Accepted</b> · order #${r.id}${r.token_no ? ' · token ' + r.token_no : ''}`; })));
+        $$('[data-rej]', f).forEach((b) => (b.onclick = guard(async () => { await api('POST', `/api/online/${b.dataset.rej}/reject`, { reason: 'Not available right now' }); b.closest('.pend').innerHTML = '<b>Rejected</b> · the customer sees it on their tracking page'; })));
+      } });
+    const v = $('.view.active')?.id?.replace('view-', ''); if (v && RENDER[v] && v !== 'order') RENDER[v]();
+  });
+}
+
+// ================= ZYNVERIX: rider app =================
+RENDER.rider = guard(async () => {
+  const jobs = await api('GET', '/api/rider/jobs');
+  const v = $('#view-rider');
+  const open = jobs.filter((j) => j.status === 'open'), done = jobs.filter((j) => j.status !== 'open');
+  v.innerHTML = `<h2>My deliveries</h2>
+    <div class="panel"><div class="row-between"><div><b>Share my location</b><div class="muted small">Customers and the restaurant see where you are while you deliver.</div></div>
+      <button class="btn ${state.gpsWatch ? 'danger' : 'accent'}" id="gpsBtn">${state.gpsWatch ? 'Stop sharing' : 'Start sharing'}</button></div>
+      <div class="muted small" id="gpsInfo">${state.gpsLast ? 'Last sent ' + state.gpsLast : ''}</div>
+      ${window.isSecureContext ? '' : '<div class="banner bad small">Location needs a secure (https) address. Open the POS through its public https link on your phone.</div>'}</div>
+    ${open.map((j) => `<div class="panel job" data-id="${j.id}"><div class="row-between"><b style="font-size:18px">Token ${j.token_no || j.id} · ${esc(j.customer_name || '')}</b><b>${money(j.total)}</b></div>
+      <div>${esc(j.customer_address || '')}</div><div class="muted small">${j.items.map((i) => `${i.qty} × ${esc(i.item_name)}`).join(', ')}</div>
+      <div class="row"><span class="pill ks-${j.kitchen_status}">${KS_LABEL[j.kitchen_status] || 'Not sent'}</span><span class="pill">${STATUS_LABEL[j.board_status] || j.board_status || ''}</span>
+        ${j.payment_method ? '<span class="pill ok">Paid</span>' : `<span class="pill warn">Collect ${money(j.total)}</span>`}</div>
+      <div class="cpactions">
+        <a class="btn" href="tel:${esc(j.customer_phone || '')}">Call ${esc(j.customer_phone || '')}</a>
+        <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(j.customer_lat ? j.customer_lat + ',' + j.customer_lng : j.customer_address || '')}">Directions</a>
+        ${j.board_status !== 'out_for_delivery' && j.board_status !== 'delivered' ? '<button class="btn primary" data-s="picked_up">Picked up · on my way</button>' : ''}
+        ${j.board_status === 'out_for_delivery' ? '<button class="btn accent" data-s="delivered">Delivered</button>' : ''}</div></div>`).join('') || '<div class="empty panel">No deliveries assigned to you right now.</div>'}
+    ${done.length ? `<h3 class="mt">Done today</h3>${done.map((j) => `<div class="small">Token ${j.token_no || j.id} · ${esc(j.customer_name || '')} · ${money(j.total)}</div>`).join('')}` : ''}`;
+  $('#gpsBtn').onclick = () => { if (state.gpsWatch) { navigator.geolocation.clearWatch(state.gpsWatch); state.gpsWatch = null; } else startGps(); RENDER.rider(); };
+  $$('.job').forEach((c) => $$('[data-s]', c).forEach((b) => (b.onclick = guard(async () => {
+    await api('POST', `/api/rider/jobs/${c.dataset.id}/status`, { status: b.dataset.s });
+    if (b.dataset.s === 'picked_up' && !state.gpsWatch) startGps();
+    toast(b.dataset.s === 'picked_up' ? 'On your way · the customer can now follow you' : 'Delivered'); RENDER.rider();
+  }))));
+});
+function startGps() {
+  if (!navigator.geolocation) return toast('This phone cannot share its location', true);
+  let lastSent = 0;
+  state.gpsWatch = navigator.geolocation.watchPosition((p) => {
+    if (Date.now() - lastSent < 15000) return; lastSent = Date.now();
+    api('POST', '/api/rider/location', { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy })
+      .then(() => { state.gpsLast = new Date().toLocaleTimeString(); const i = $('#gpsInfo'); if (i) i.textContent = 'Last sent ' + state.gpsLast; }).catch(() => {});
+  }, (e) => toast('Location: ' + e.message, true), { enableHighAccuracy: true, maximumAge: 10000 });
+}
+
+// ================= ZYNVERIX: owner live view =================
+let liveTimer = null, liveMap = null, liveLayer = null;
+RENDER.live = async () => { clearInterval(liveTimer); liveMap = null; await drawLive(); liveTimer = setInterval(() => { if ($('#view-live').classList.contains('active')) drawLive(); else clearInterval(liveTimer); }, 5000); };
+const CH_LABEL = { pos: 'At the counter', qr: 'Table QR', online: 'Online' };
+const FEED_LABEL = { order_created: 'New order', payment: 'Paid', online_order_placed: 'Online order placed', online_order_accepted: 'Online order accepted', refund: 'Refund',
+  order_cancelled: 'Cancelled', rider_picked_up: 'Rider left', rider_delivered: 'Delivered', ticket_ready: 'Kitchen ready' };
+const drawLive = guard(async () => {
+  const d = await api('GET', '/api/live');
+  const v = $('#view-live');
+  const open = (t) => d.open.find((x) => x.order_type === t) || { n: 0, amount: 0 };
+  const maxH = Math.max(1, ...d.today.hourly.map((h) => h.amount));
+  if (!v.dataset.ready) {
+    v.innerHTML = `<div class="row-between"><h2>Live view</h2><span class="muted" id="lvNow"></span></div><div id="lvTop"></div>
+      <div class="grid2"><div class="panel"><h3>Kitchen right now</h3><div id="lvKitchen"></div></div><div class="panel"><h3>Sales by hour today</h3><div id="lvHours" class="bars"></div></div></div>
+      <div class="grid2"><div class="panel"><h3>Riders</h3><div id="lvMap" class="lvmap"></div><div id="lvRiders"></div></div><div class="panel"><h3>What just happened</h3><div id="lvFeed" class="feed"></div></div></div>`;
+    v.dataset.ready = 1;
+  }
+  $('#lvNow').textContent = 'Updated ' + d.now.slice(11, 19) + ' · every 5 seconds';
+  $('#lvTop').innerHTML = `<div class="tiles">${tile('Sales today', money(d.today.sales), 'hl')}${tile('Paid orders', d.today.orders)}${tile('Average bill', money(d.today.avg))}
+    ${tile('Online waiting', d.pending, d.pending ? 'yl' : '')}${tile('Tables busy', `${open('dine_in').n} / ${d.tables}`)}${tile('Takeaway open', open('takeaway').n)}${tile('Deliveries open', open('delivery').n)}
+    ${tile('Kitchen avg ticket', d.avg_ticket_min ? d.avg_ticket_min + ' min' : '—')}${d.low_stock ? tile('Low stock items', d.low_stock, 'yl') : ''}</div>
+    <div class="row">${d.today.by_channel.map((c) => `<span class="pill big">${CH_LABEL[c.channel] || c.channel}: ${c.n} · ${money(c.amount)}</span>`).join('')}</div>`;
+  $('#lvKitchen').innerHTML = `<table class="tbl"><thead><tr><th>Station</th><th class="n">Waiting</th><th class="n">Cooking</th><th class="n">Ready</th><th class="n">Oldest</th></tr></thead><tbody>
+    ${d.kitchen.map((k) => { const age = k.oldest ? mins(k.oldest, d.now) : 0; return `<tr class="${age >= (state.settings.kds_late_min || 15) ? 'low' : ''}"><td>${esc(k.kitchen)} · ${esc(k.name)}</td><td class="n">${k.waiting || 0}</td><td class="n">${k.cooking || 0}</td><td class="n">${k.ready || 0}</td><td class="n">${k.oldest ? age + ' min' : '—'}</td></tr>`; }).join('')}</tbody></table>`;
+  $('#lvHours').innerHTML = d.today.hourly.map((h) => `<div class="bar"><span>${String(h.h).padStart(2, '0')}:00</span><div class="track"><div class="fill" style="width:${(h.amount / maxH) * 100}%"></div></div><b class="n">${money(h.amount)}</b></div>`).join('') || '<div class="empty">No sales yet today</div>';
+  $('#lvFeed').innerHTML = d.feed.map((f) => `<div class="small"><span class="muted">${f.at.slice(11, 16)}</span> <b>${FEED_LABEL[f.action] || f.action}</b> #${f.entity_id || ''} <span class="muted">${esc(f.user_name || '')}</span></div>`).join('') || '<div class="muted">Nothing yet</div>';
+  $('#lvRiders').innerHTML = d.riders.map((r) => `<div class="small"><b>${esc(r.full_name)}</b> · ${r.at ? 'seen ' + r.at.slice(11, 16) : 'no location yet'} · ${r.jobs.length ? r.jobs.map((j) => `token ${j.token_no || j.id} → ${esc(j.customer_name || '')} (${STATUS_LABEL[j.board_status] || j.board_status})`).join('; ') : 'free'}</div>`).join('') || '<div class="muted small">No riders. Add users with the Rider role.</div>';
+  drawRiderMap($('#lvMap'), d.riders.filter((r) => r.lat));
+});
+// Map with Leaflet + OpenStreetMap (needs internet; otherwise the list above is shown alone)
+function drawRiderMap(el, riders) {
+  if (!el) return;
+  if (window.DEMO || !riders.length) { el.style.display = riders.length && window.DEMO ? 'block' : 'none'; if (window.DEMO && riders.length) el.innerHTML = '<div class="muted small" style="padding:10px">The live map shows here in the installed app (it needs internet for map tiles).</div>'; return; }
+  el.style.display = 'block';
+  const go = () => {
+    if (!liveMap || !document.body.contains(liveMap._container)) { liveMap = L.map(el).setView([riders[0].lat, riders[0].lng], 13); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(liveMap); liveLayer = L.layerGroup().addTo(liveMap); }
+    liveLayer.clearLayers(); riders.forEach((r) => L.marker([r.lat, r.lng]).bindTooltip(r.full_name, { permanent: true }).addTo(liveLayer));
+  };
+  if (window.L) return go();
+  if (!document.getElementById('leafcss')) { const l = document.createElement('link'); l.id = 'leafcss'; l.rel = 'stylesheet'; l.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(l); }
+  const sc = document.createElement('script'); sc.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; sc.onload = go; sc.onerror = () => { el.style.display = 'none'; }; document.head.appendChild(sc);
+}
+
+// ================= ZYNVERIX: warehouses & stages =================
+async function whLocations() {
+  const locs = await api('GET', '/api/locations');
+  const canEdit = ['admin', 'manager'].includes(state.user.role);
+  const col = (kind, title, help) => `<div class="panel loccol ${kind}"><div class="row-between"><h3>${title}</h3>${canEdit ? `<button class="btn small primary" data-add="${kind}">+ Add ${{ warehouse: 'warehouse', process: 'processing step', kitchen: 'kitchen store' }[kind]}</button>` : ''}</div>
+    <p class="muted small">${help}</p>${locs.filter((l) => l.kind === kind).map((l) => `<div class="loc ${l.active ? '' : 'off'}" data-id="${l.id}">
+      <div class="row-between"><b>${esc(l.name)}</b>${l.active ? '' : '<span class="pill">closed</span>'}</div>
+      <div class="muted small">${l.materials} materials · ${money(l.value)}${l.incoming ? ` · <b>${l.incoming} arriving</b>` : ''}${l.note ? ' · ' + esc(l.note) : ''}</div>
+      <div class="row">${l.active ? '<button class="btn small" data-a="open">Open checkpoint</button>' : ''}${canEdit ? `<button class="btn small ghost" data-a="edit">Rename</button><button class="btn small ghost" data-a="toggle">${l.active ? 'Close' : 'Reopen'}</button>` : ''}</div></div>`).join('') || '<div class="muted small">None yet</div>'}</div>`;
+  $('#whBody').innerHTML = `<p class="muted">Step 1: add every place stock is kept or worked on. Step 2: draw how stock flows between them on the <b>Pipelines</b> tab. Step 3: staff record each step at their <b>Checkpoint</b>.</p>
+    <div class="loccols">${col('warehouse', 'Warehouses', 'Where stock is bought into and stored: chicken warehouse, spice store, cold store, dry store…')}
+    ${col('process', 'Processing steps', 'Where stock is worked on and changes: cutting, cleaning, marination, dough making…')}
+    ${col('kitchen', 'Kitchen stores', 'The stock each kitchen cooks from. Recipes take ingredients out of these.')}</div>`;
+  $$('[data-add]').forEach((b) => (b.onclick = guard(async () => {
+    const kind = b.dataset.add;
+    const r = await dlg({ title: `Add ${{ warehouse: 'warehouse', process: 'processing step', kitchen: 'kitchen store' }[kind]}`, ok: 'Add', fields: [{ name: 'name', label: 'Name', placeholder: { warehouse: 'e.g. Chicken warehouse', process: 'e.g. Cutting & cleaning', kitchen: 'e.g. Karahi kitchen store' }[kind] }, { name: 'note', label: 'Note (optional, e.g. address or who runs it)' }] });
+    if (!r || !r.name) return;
+    await api('POST', '/api/locations', { ...r, kind }); toast(`${r.name} added · now connect it on the Pipelines tab`); whLocations();
+  })));
+  $$('.loc').forEach((el) => {
+    const l = locs.find((x) => x.id == el.dataset.id);
+    const o = $('[data-a=open]', el); if (o) o.onclick = () => { state.whTab = 'check'; state.cpLoc = l.id; RENDER.warehouse(); };
+    const e = $('[data-a=edit]', el); if (e) e.onclick = guard(async () => { const r = await dlg({ title: 'Rename', fields: [{ name: 'name', label: 'Name', value: l.name }, { name: 'note', label: 'Note', value: l.note || '' }], ok: 'Save' }); if (r) { await api('PUT', '/api/locations/' + l.id, r); whLocations(); } });
+    const t = $('[data-a=toggle]', el); if (t) t.onclick = guard(async () => { await api('PUT', '/api/locations/' + l.id, { active: !l.active }); whLocations(); });
+  });
+}
+
+// ================= ZYNVERIX: payment (with card / digital tax rate) =================
+async function payFlow(o) {
+  let method = 'cash', tot = o.total, ver = o.version;
+  const r = await dlg({
+    title: `Payment · order #${o.id}`, ok: 'Confirm payment',
+    html: `<div class="row-between"><span>Total to pay</span><b style="font-size:22px" id="payTotal">${money(o.total)}</b></div><div class="muted small" id="payTax"></div>
+      <input type="hidden" name="method" value="cash">
+      <div class="paybtns">${['cash', 'card', 'online', 'split'].map((m) => `<button type="button" data-m="${m}" class="${m === 'cash' ? 'active' : ''}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
+      <label data-for="cash">Cash received from customer<input name="cash_received" type="number" min="0" step="1" placeholder="${o.total}"></label>
+      <div data-for="cash" class="quick" id="quick"></div>
+      <div data-for="cash" class="row-between"><span class="muted">Change to give back</span><span class="change" id="chg">—</span></div>
+      <label data-for="split" class="hidden">Cash part (the rest goes on card)<input name="paid_cash" type="number" min="0" step="1"></label>
+      <div data-for="split" class="row-between hidden"><span class="muted">On card</span><b id="cardPart">—</b></div>
+      <label data-for="card online" class="hidden">Slip / transaction number (optional)<input name="reference"></label>`,
+    onRender(f) {
+      const quick = () => { $('#quick', f).innerHTML = [...new Set([Math.ceil(tot / 100) * 100, Math.ceil(tot / 500) * 500, Math.ceil(tot / 1000) * 1000, 5000].filter((v) => v >= tot))].slice(0, 4).map((v) => `<button type="button" data-q="${v}">${fmt(v)}</button>`).join('');
+        $$('[data-q]', f).forEach((b) => (b.onclick = () => { f.cash_received.value = b.dataset.q; upd(); })); };
+      const upd = () => {
+        $$('[data-for]', f).forEach((el) => el.classList.toggle('hidden', !el.dataset.for.split(' ').includes(method)));
+        $('#payTotal', f).textContent = money(tot);
+        const rec = Number(f.cash_received.value);
+        $('#chg', f).textContent = f.cash_received.value ? (rec >= tot ? money(rec - tot) : 'not enough') : '—';
+        $('#cardPart', f).textContent = money(Math.max(0, tot - (Number(f.paid_cash.value) || 0)));
+      };
+      $$('.paybtns button', f).forEach((b) => (b.onclick = guard(async () => {
+        method = b.dataset.m; f.method.value = method; $$('.paybtns button', f).forEach((x) => x.classList.toggle('active', x === b));
+        const q = await api('GET', `/api/orders/${o.id}/quote?method=${method}`);
+        tot = q.total; $('#payTax', f).textContent = q.total !== o.total ? `Tax ${q.tax_rate}% for ${method} payment` : ''; quick(); upd();
+      })));
+      f.cash_received.oninput = upd; f.paid_cash.oninput = upd; quick(); upd();
+      setTimeout(() => f.cash_received.focus(), 0);
+    },
+  });
+  if (!r) return null;
+  let paid;
+  try { paid = await api('POST', `/api/orders/${o.id}/pay`, { method: r.method, cash_received: r.cash_received, paid_cash: r.paid_cash, reference: r.reference, version: ver }); }
+  catch (e) { if (e.code === 'STALE') { toast(e.message, true); return null; } throw e; }
+  toast(`Order #${paid.id} paid` + (paid.change_given ? ` · give back ${money(paid.change_given)}` : ''));
+  if (paid.pra_status === 'pending') setTimeout(async () => { try { const x = await api('GET', '/api/orders/' + paid.id); if (state.rcpt && state.rcpt.id === x.id && $('#rcptModal:not(.hidden)')) printReceipt(x); } catch {} }, 4000);
+  printReceipt(paid);
+  return paid;
+}
+// QR as inline SVG (vendor/qrcode.js works offline)
+function qrSvg(text, cell = 3) { try { const q = qrcode(0, 'M'); q.addData(text); q.make(); return q.createSvgTag(cell, 2); } catch { return ''; } }
+function praBlock(o) {
+  if (!o.pra_status) return '';
+  if (o.pra_invoice_no) return `<hr><div class="c"><b>PRA Invoice #</b><br>${esc(o.pra_invoice_no)}</div><div class="c rqr">${qrSvg('https://reg.pra.punjab.gov.pk/IMSFiscalReport/SearchPOSInvoice_Report.aspx?PRAInvNo=' + o.pra_invoice_no, 2)}</div><div class="c small">Verify this invoice with PRA by scanning</div>`;
+  return `<hr><div class="c">PRA invoice: ${o.pra_status === 'failed' ? 'not sent (will retry)' : 'sending…'}</div>`;
+}
+
+// ================= ZYNVERIX: settings & license =================
+RENDER.settings = guard(async () => {
+  const [s, lic] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/license')]);
+  state.settings = s; state.license = lic;
+  const tab = state.setTab || 'general', v = $('#view-settings');
+  const TABS = [['general', 'Restaurant'], ['tax', 'Taxes & PRA'], ['online', 'Online ordering & QR'], ['controls', 'Controls'], ['license', 'License & plan']];
+  const f = (k, l, t = 'text', extra = '') => `<label>${l}<input name="${k}" type="${t}" value="${esc(s[k] ?? '')}" ${t === 'number' ? 'min="0" step="any"' : ''} ${extra}></label>`;
+  const sel = (k, l, opts) => `<label>${l}<select name="${k}">${opts.map(([v2, t]) => `<option value="${v2}" ${String(s[k]) === String(v2) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  v.innerHTML = `<div class="row-between"><h2>Settings</h2><div class="tabs">${TABS.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div></div><div id="setBody"></div>`;
+  $$('[data-t]', v).forEach((b) => (b.onclick = () => { state.setTab = b.dataset.t; RENDER.settings(); }));
+  const body = $('#setBody');
+  const form = (inner, note = '') => `<form class="settings-form" id="sf">${inner}<button class="btn primary">Save</button></form>${note}`;
+  const bindForm = () => { const sf = $('#sf'); if (sf) sf.onsubmit = guard(async (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(sf).entries());
+    $$('input[type=checkbox]', sf).forEach((c) => (b[c.name] = c.checked ? '1' : '0'));
+    state.settings = await api('PUT', '/api/settings', b); $('#brandName').textContent = state.settings.restaurant_name; toast('Saved'); RENDER.settings(); }); };
+  if (tab === 'general') {
+    body.innerHTML = `<div class="panel row"><img src="${esc(s.logo || 'zynverix.svg')}" alt="" style="width:72px;height:72px;object-fit:contain;border-radius:12px;background:#fff;border:1px solid var(--line)">
+      <div><b>Your logo</b><div class="muted small">Shown on the screens, receipts, the online menu and reports. PNG or JPG under 300 KB.</div>
+      <div class="row"><input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp">${s.logo ? '<button class="btn small ghost" id="logoDel">Remove</button>' : ''}</div></div></div>
+      ${form(`${f('restaurant_name', 'Restaurant name')}${f('address', 'Address')}${f('phone', 'Phone')}${f('table_count', 'Number of tables', 'number')}${f('currency', 'Currency')}
+        ${f('receipt_footer', 'Receipt footer')}${f('code_prefix', 'Menu code prefix (e.g. SR → SR-0001)', 'text', 'maxlength="5"')}`)}`;
+    $('#logoFile').onchange = guard(async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      if (file.size > 300000) throw new Error('That picture is over 300 KB. Use a smaller one.');
+      const data = await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(file); });
+      await api('PUT', '/api/settings', { logo: data }); $('#brandLogo').src = data; toast('Logo saved'); RENDER.settings();
+    });
+    const d = $('#logoDel'); if (d) d.onclick = guard(async () => { await api('PUT', '/api/settings', { logo: '' }); $('#brandLogo').src = 'zynverix.svg'; RENDER.settings(); });
+  }
+  if (tab === 'tax') {
+    const q = hasF('pra') ? await api('GET', '/api/pra/queue') : null;
+    body.innerHTML = `${form(`${f('tax_percent', 'Sales tax % (cash)', 'number')}${f('tax_percent_card', 'Sales tax % for card / digital payment (leave empty if the same)', 'number')}
+      ${f('delivery_charges', 'Delivery charges', 'number')}
+      <div class="span"><b>PRA e-IMS (Punjab Revenue Authority)</b><p class="muted small">Every paid bill is sent to PRA and the PRA invoice number and QR code print on the receipt. Refunds go as credit notes. Bills are queued and retried if PRA cannot be reached, so the counter never waits.</p></div>
+      <label class="chk"><input type="checkbox" name="pra_enabled" ${String(s.pra_enabled) === '1' ? 'checked' : ''} ${hasF('pra') ? '' : 'disabled'}> Send invoices to PRA</label>
+      ${sel('pra_mode', 'How to connect', [['device', 'PRA fiscal device on this PC (localhost:8524)'], ['cloud', 'PRA cloud API (POS ID + token)'], ['simulate', 'Test mode (fake numbers, nothing sent)']])}
+      ${sel('pra_env', 'Cloud environment', [['sandbox', 'Sandbox (testing)'], ['production', 'Production (live)']])}
+      ${f('pra_pos_id', 'PRA POS ID', 'text', 'inputmode="numeric"')}${f('pra_token', 'PRA token (cloud API)', 'password')}${f('pra_pct_code', 'PCT code for your service (from PRA)')}`,
+      `<p class="muted small">For the cloud API, PRA must whitelist this computer's internet IP address (email eims@pra.punjab.gov.pk with your PNTN, POS ID and IP). Check every value with PRA before going live.</p>`)}
+      ${q ? `<h3 class="mt">PRA queue</h3><div class="row">${q.counts.map((c) => `<span class="pill ${c.status === 'sent' ? 'ok' : c.status === 'failed' ? 'bad' : 'warn'}">${c.status}: ${c.n}</span>`).join('')}</div>
+        <div class="scroll"><table class="tbl"><thead><tr><th>Bill</th><th>Type</th><th>Status</th><th>PRA invoice #</th><th class="n">Tries</th><th>Last error</th><th></th></tr></thead><tbody>
+        ${q.rows.map((r) => `<tr class="${r.status === 'failed' ? 'low' : ''}"><td>${esc(r.usin)}</td><td>${r.invoice_type === 3 ? 'Credit note' : 'Sale'}</td><td>${r.status}</td><td>${esc(r.pra_invoice_no || '')}</td><td class="n">${r.attempts}</td><td class="small">${esc(r.last_error || '')}</td>
+          <td>${r.status !== 'sent' ? `<button class="btn small" data-retry="${r.id}">Retry now</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Nothing sent yet</td></tr>'}</tbody></table></div>` : '<p class="muted">PRA integration is included from the Starter plan up.</p>'}`;
+    $$('[data-retry]').forEach((b) => (b.onclick = guard(async () => { await api('POST', `/api/pra/${b.dataset.retry}/retry`); toast('Will retry within a few seconds'); RENDER.settings(); })));
+  }
+  if (tab === 'online') {
+    const qr = hasF('qr_ordering') ? await api('GET', '/api/tables/qr') : null;
+    body.innerHTML = `${form(`<label class="chk"><input type="checkbox" name="qr_ordering_on" ${String(s.qr_ordering_on) === '1' ? 'checked' : ''} ${hasF('qr_ordering') ? '' : 'disabled'}> Guests can order from the QR code on their table</label>
+      <label class="chk"><input type="checkbox" name="online_ordering_on" ${String(s.online_ordering_on) === '1' ? 'checked' : ''} ${hasF('online_ordering') ? '' : 'disabled'}> Customers can order takeaway &amp; delivery online</label>
+      ${f('public_url', 'Public address of this POS (https://…)', 'url', 'placeholder="https://orders.yourrestaurant.com"')}`,
+      `<div class="panel mt small"><b>How customers reach this POS.</b> Table QR codes work on your restaurant WiFi. For customers on mobile data (online orders, tracking links, rider GPS) this computer needs a public https address. The free way is Cloudflare Tunnel: see <i>PUBLIC-ACCESS.md</i> in the Zynverix folder. Paste the address it gives you above.</div>`)}
+      ${qr ? `<div class="row-between mt"><h3>Table QR codes</h3><button class="btn" id="qrPrint">Print all table QR codes</button></div>
+        <div class="qrgrid" id="qrGrid">${qr.tables.map((t) => `<div class="qrcard"><b>Table ${t.table_no}</b>${qrSvg((qr.public_url || location.origin) + t.path, 3)}<div class="muted small">Scan to see the menu and order</div><a class="small noprint" target="_blank" rel="noopener" href="${esc(window.DEMO ? t.path.replace('/order', 'order.html') : t.path)}">Open</a></div>`).join('')}</div>
+        ${hasF('online_ordering') ? `<h3 class="mt">Online ordering link</h3><div class="row"><div class="qrcard">${qrSvg((qr.public_url || location.origin) + qr.online_path, 3)}</div><div><code>${esc((qr.public_url || location.origin) + qr.online_path)}</code><a class="small" target="_blank" rel="noopener" href="${window.DEMO ? 'order.html' : esc(qr.online_path)}">Open</a><p class="muted small">Put this on Facebook, Instagram, Google and your flyers.</p></div></div>` : ''}` : ''}`;
+    const qp = $('#qrPrint'); if (qp) qp.onclick = () => { $('#receipt').innerHTML = ''; state.rcpt = { _kot: true }; doPrint('p-qr'); };
+  }
+  if (tab === 'controls') body.innerHTML = form(`${f('cashier_discount_pct', 'Discount a cashier can give without approval (%)', 'number')}${f('kds_late_min', 'Kitchen ticket is late after (minutes)', 'number')}`);
+  if (tab === 'license') {
+    const L = lic, feats = { pos: 'Billing & tables', kds: 'Kitchen screens', takeaway_delivery: 'Takeaway & delivery', qr_ordering: 'Table QR ordering', online_ordering: 'Online ordering', tracking: 'Customer tracking',
+      riders: 'Rider GPS', live_dashboard: 'Live view', inventory: 'Warehouses, pipelines, recipes', staff: 'Staff & salaries', expenses: 'Expenses', cash: 'Cash & card closing', monthly_report: 'Monthly audit report', audit: 'Audit log', pra: 'PRA e-IMS' };
+    body.innerHTML = `<div class="grid2"><div class="panel"><h3>${esc(L.plan_name || 'No license')}</h3>
+        <div class="row"><span class="pill ${L.status === 'active' || L.status === 'trial' ? 'ok' : 'bad'}">${L.status}</span>${L.expires_at ? `<span class="muted">${L.status === 'trial' ? 'Trial ends' : 'Valid until'} ${L.expires_at.slice(0, 10)} · ${L.days_left} days</span>` : ''}</div>
+        ${L.restaurant ? `<p class="small">Licensed to <b>${esc(L.restaurant)}</b> · ${esc(L.email || '')} · license ${esc(L.lid || '')}</p>` : ''}
+        <p class="small">Limits: ${['users', 'tables', 'stations', 'locations'].map((k) => `${k} ${L.limits[k] || 'unlimited'}`).join(' · ')}</p>
+        ${L.checked_at ? `<p class="muted small">Last checked with Zynverix ${L.checked_at.slice(0, 16).replace('T', ' ')}</p>` : ''}
+        <div class="row"><a class="btn primary" target="_blank" rel="noopener" href="${esc((L.portal_url || 'https://pos.zynverix.com').replace(/\/$/, ''))}/#pricing">Buy or renew a plan</a>${L.lid ? '<button class="btn" id="licRefresh">Check for renewal now</button>' : ''}</div></div>
+      <div class="panel"><h3>Enter a license key</h3><p class="muted small">After paying on the Zynverix website you get a key starting with ZYN1. Paste it here. It works without internet.</p>
+        <textarea id="licKey" rows="4" style="width:100%" placeholder="ZYN1.…"></textarea><button class="btn primary mt" id="licSave">Activate</button></div></div>
+      <div class="panel"><h3>What your plan includes</h3><div class="featgrid">${Object.entries(feats).map(([k, l]) => `<div class="${L.features.includes(k) ? 'yes' : 'no'}">${L.features.includes(k) ? '✓' : '—'} ${l}</div>`).join('')}</div></div>`;
+    $('#licSave').onclick = guard(async () => { state.license = await api('POST', '/api/license', { key: $('#licKey').value }); toast('License activated'); await boot(); state.setTab = 'license'; show('settings'); });
+    const rf = $('#licRefresh'); if (rf) rf.onclick = guard(async () => { if (window.DEMO) return toast('The demo cannot reach the Zynverix portal', true); state.license = await api('POST', '/api/license/refresh'); toast('Checked with Zynverix'); RENDER.settings(); });
+  }
+  bindForm();
+});
+
+window.addEventListener('beforeunload', (e) => { if (state.order?.dirty) { e.preventDefault(); e.returnValue = ''; } });
+boot();

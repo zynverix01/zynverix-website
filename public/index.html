@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zynverix POS · restaurant management for Pakistan</title>
+<meta name="description" content="Zynverix POS runs your whole restaurant: billing, kitchen screens, table QR and online ordering, rider tracking, warehouses and recipes, staff salaries, PRA e-IMS invoices and a monthly profit report. Works without internet.">
+<link rel="icon" href="zynverix.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<style>
+nav.top{position:sticky;top:0;z-index:10;background:rgba(18,14,51,.92);backdrop-filter:blur(8px)}
+nav.top .wrap{display:flex;align-items:center;gap:20px;height:68px}
+.logo{display:flex;align-items:center;gap:10px;color:#fff;font-family:Outfit,system-ui,sans-serif;font-weight:800;font-size:21px;text-decoration:none}
+.logo img{width:34px}
+nav.top .links{display:flex;gap:18px;margin-left:auto;align-items:center}
+nav.top .links a{color:#d9d4ff;text-decoration:none;font-weight:600;font-size:15px}
+@media (max-width:760px){nav.top .links a.hide-m{display:none}}
+.hero{background:radial-gradient(1200px 500px at 80% -10%,#3a22b8 0,transparent 60%),var(--night);color:#fff;padding:64px 0 0;overflow:hidden}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:40px;align-items:center}
+@media (max-width:900px){.hero .wrap{grid-template-columns:1fr}}
+.hero h1{font-size:clamp(36px,5vw,56px);letter-spacing:-.02em}
+.hero h1 em{font-style:normal;color:var(--mint)}
+.hero p{color:#cfc9f5;font-size:19px;max-width:560px}
+.hero .ctas{display:flex;gap:12px;flex-wrap:wrap;margin:24px 0 10px}
+.shot{border-radius:16px 16px 0 0;box-shadow:0 30px 80px rgba(0,0,0,.5);width:100%;display:block;border:1px solid rgba(255,255,255,.12);border-bottom:0}
+.trust{display:flex;gap:22px;flex-wrap:wrap;color:#bdb6ee;font-size:14px;padding:10px 0 34px}
+.trust b{color:#fff}
+section{padding:72px 0}
+section h2{font-size:clamp(28px,3.6vw,42px);margin-bottom:12px}
+.lead{font-size:19px;color:var(--muted);max-width:720px;margin:0 0 30px}
+.feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.feat .card h3{font-size:20px;margin:10px 0 6px}
+.feat .card p{margin:0;color:var(--muted);font-size:16px}
+.ico{width:42px;height:42px;border-radius:12px;background:var(--soft);display:grid;place-items:center;color:var(--brand);font-weight:800;font-family:Outfit}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;align-items:center}
+@media (max-width:900px){.split{grid-template-columns:1fr}}
+.split img{width:100%;border-radius:16px;border:1px solid var(--line);box-shadow:0 20px 50px rgba(20,17,46,.12)}
+.phones{display:flex;gap:16px;justify-content:center}.phones img{width:46%;max-width:260px}
+.bands{background:var(--soft)}
+ul.ticks{list-style:none;padding:0;margin:16px 0}ul.ticks li{padding:6px 0 6px 30px;position:relative}
+ul.ticks li::before{content:"";position:absolute;left:0;top:11px;width:18px;height:18px;border-radius:50%;background:var(--mint)}
+.cycle{display:inline-flex;background:#fff;border:1px solid var(--line);border-radius:99px;padding:4px;margin-bottom:24px}
+.cycle button{border:0;background:none;padding:9px 18px;border-radius:99px;font-weight:700;cursor:pointer}
+.cycle button.on{background:var(--brand);color:#fff}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:stretch}
+@media (max-width:900px){.plans{grid-template-columns:1fr}}
+.plan{display:flex;flex-direction:column;gap:12px}
+.plan.hot{border:2px solid var(--brand);box-shadow:0 20px 50px rgba(75,47,224,.18);position:relative}
+.plan.hot::before{content:"Most chosen";position:absolute;top:-13px;left:22px;background:var(--brand);color:#fff;font-weight:700;font-size:13px;padding:3px 12px;border-radius:99px}
+.price{font-family:Outfit,system-ui,sans-serif;font-size:40px;font-weight:800}.price small{font-size:16px;color:var(--muted);font-weight:600}
+.plan ul{flex:1}
+.faq details{border-bottom:1px solid var(--line);padding:16px 0}.faq summary{font-weight:700;cursor:pointer;font-size:18px}
+footer{background:var(--night);color:#bdb6ee;padding:40px 0}footer a{color:#fff}
+.modal{position:fixed;inset:0;background:rgba(10,8,30,.6);display:grid;place-items:center;z-index:30;padding:16px}
+.modal .card{width:min(520px,100%);max-height:94vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media (max-width:520px){.two{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<nav class="top"><div class="wrap"><a class="logo" href="#"><img src="zynverix.svg" alt="">Zynverix POS</a>
+  <div class="links"><a class="hide-m" href="#features">Features</a><a class="hide-m" href="#pricing">Pricing</a><a class="hide-m" href="#faq">FAQ</a><a href="account.html">Log in</a><a class="btn mint" href="#pricing">Get started</a></div></div></nav>
+
+<header class="hero"><div class="wrap">
+  <div><span class="pill" style="background:rgba(46,230,166,.15);color:var(--mint)">Made for restaurants in Pakistan</span>
+    <h1 style="margin-top:14px">Your whole restaurant, <em>one screen</em>. Even when the internet goes.</h1>
+    <p>Billing and tables, kitchen screens, table QR and online orders, live rider tracking, warehouses with recipes in grams, staff salaries, PRA e-IMS invoices and a monthly profit report.</p>
+    <div class="ctas"><a class="btn mint" href="/demo/" target="_blank" rel="noopener">Try the live demo</a><a class="btn ghost" href="/download">Download · 14 days free</a><a class="btn ghost" href="#pricing">See plans</a></div>
+    <div class="trust"><span><b>Runs on your own PC</b> · no monthly cloud bill</span><span><b>PRA e-IMS</b> built in</span><span><b>Urdu</b> menu names</span></div>
+  </div>
+  <img class="shot" src="img/live.webp" alt="Zynverix POS live view: today's sales, kitchen load, riders and recent activity" width="1200" height="854">
+</div></header>
+
+<section id="features"><div class="wrap">
+  <h2>Everything a restaurant runs on</h2><p class="lead">Each person gets their own login and only the screens they need: cashier, waiter, kitchen, delivery counter, rider, store keeper, manager and owner.</p>
+  <div class="feat" id="featGrid"></div>
+</div></section>
+
+<section class="bands"><div class="wrap split">
+  <div><span class="pill">Stock that adds up</span><h2 style="margin-top:10px">Design your own stock pipeline</h2>
+    <p class="lead" style="margin-bottom:0">Add as many warehouses, processing steps and kitchen stores as you have. Drag them into a pipeline: chicken warehouse → cutting → marination → kitchen. Staff record each step from their phones.</p>
+    <ul class="ticks"><li>Yield and loss at every step, with the cost carried into the next</li><li>Recipes in grams take ingredients out with every order</li><li>A live stock sheet of every material at every stage</li></ul></div>
+  <img src="img/stock.webp" alt="Warehouses, processing steps and kitchen stores in Zynverix POS" loading="lazy" width="1200" height="754">
+</div></section>
+
+<section><div class="wrap split">
+  <div class="phones"><img src="img/menu.webp" alt="Table QR menu on a phone" loading="lazy" width="390" height="844"><img src="img/track.webp" alt="Customer tracking a delivery with the rider on the way" loading="lazy" width="390" height="874"></div>
+  <div><span class="pill">Orders from anywhere</span><h2 style="margin-top:10px">QR at the table, online at home, the rider on a map</h2>
+    <p class="lead" style="margin-bottom:0">Guests scan the code on their table and order. Customers order takeaway or delivery from your link. Each order gets a tracking page: accepted, cooking, ready, on the way.</p>
+    <ul class="ticks"><li>You accept every online order before it reaches the kitchen</li><li>Riders share live GPS from their phone</li><li>Send the tracking link on WhatsApp in one tap</li></ul></div>
+</div></section>
+
+<section id="pricing" class="bands"><div class="wrap">
+  <h2>Simple plans in rupees</h2><p class="lead">Every plan starts with a 14-day free trial with all features. PRA e-IMS is included in every plan. Pay by card or wallet through Safepay.</p>
+  <div class="cycle" role="group" aria-label="Billing period"><button data-c="monthly" class="on">Monthly</button><button data-c="yearly">Yearly · 2 months free</button></div>
+  <div class="plans" id="plans"></div>
+  <p class="muted small" style="margin-top:16px">Prices are per restaurant branch. One license runs one restaurant PC with as many tills, tablets and phones on its WiFi as your plan's logins allow.</p>
+</div></section>
+
+<section id="faq"><div class="wrap faq">
+  <h2>Questions</h2>
+  <details><summary>Does it work without internet?</summary><p>Yes. Zynverix POS runs on a computer in your restaurant. Billing, kitchen screens, tables and reports keep working when the internet is down. PRA invoices wait in a queue and go out when the internet is back. Online orders, tracking links and rider GPS need internet.</p></details>
+  <details><summary>How does the license work?</summary><p>After you pay, your account shows a license key. Paste it in Settings → License. The POS checks it on the computer itself, so no internet is needed. When you renew, the POS picks up the new key by itself the next time it is online.</p></details>
+  <details><summary>What happens if I don't renew?</summary><p>You get a 7-day grace period. After that the POS becomes read-only: you can see all your data and reports, but cannot take new orders until you renew. Nothing is deleted.</p></details>
+  <details><summary>Is PRA e-IMS included?</summary><p>Yes, in every plan. It works with the PRA fiscal device program or PRA's cloud API using the POS ID and token PRA gives you. The PRA invoice number and QR code print on every receipt.</p></details>
+  <details><summary>What computer do I need?</summary><p>Any Windows 10/11 PC with 4 GB RAM. Other phones and tablets connect to it over your WiFi. A thermal receipt printer and kitchen printers on the network are supported.</p></details>
+</div></section>
+
+<footer><div class="wrap" style="display:flex;gap:20px;flex-wrap:wrap;justify-content:space-between">
+  <div><b style="color:#fff">Zynverix POS</b><div class="small">Restaurant management by Zynverix</div></div>
+  <div class="small"><a href="account.html">Customer login</a> · <a href="/download">Download</a> · <a href="#pricing">Pricing</a></div></div></footer>
+
+<div class="modal hidden" id="signup"><form class="card" id="signForm">
+  <div style="display:flex;justify-content:space-between;align-items:center"><h3 id="sTitle">Get started</h3><button type="button" class="btn" id="sClose" aria-label="Close">✕</button></div>
+  <div id="sPlan" class="muted"></div>
+  <div class="two"><label>Your name<input name="name" required autocomplete="name"></label><label>Phone<input name="phone" type="tel" autocomplete="tel"></label></div>
+  <label>Restaurant name<input name="restaurant" required></label>
+  <div class="two"><label>City<input name="city" autocomplete="address-level2"></label><label>Email<input name="email" type="email" required autocomplete="email"></label></div>
+  <label>Password (at least 8)<input name="password" type="password" required autocomplete="new-password" minlength="8"></label>
+  <p class="muted small" style="margin:0">Already a customer? Use the same email and password to add a branch, or log in to renew.</p>
+  <button class="btn primary">Continue to payment</button><div class="err" id="sErr"></div>
+</form></div>
+<div class="toast" id="toast"></div>
+
+<script>
+{
+const $ = (s) => document.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => 'Rs ' + Number(n).toLocaleString('en-PK');
+const FEATS = [['Bill', 'Fast billing & tables', 'Dine-in, takeaway and delivery. Cash, card, online and split payments with change worked out.'],
+  ['KDS', 'Kitchen screens & tickets', 'One ticket per kitchen station. Changes print as ADD and CANCEL. Timers turn red when late.'],
+  ['QR', 'Table QR & online ordering', 'Guests order from their table or your link. You accept, then it goes to the kitchen.'],
+  ['GPS', 'Rider tracking', 'Riders share GPS from their phone. Customers and you see them on a map.'],
+  ['Stk', 'Warehouses & recipes', 'Your own stock pipeline, recipes in grams, and a live stock sheet.'],
+  ['PRA', 'PRA e-IMS', 'Every bill goes to PRA with a queue and retries. The invoice number and QR code print on the receipt.'],
+  ['Pay', 'Staff & salaries', 'Payroll, advances, bonuses and deductions. Cash drawer closing with short or over.'],
+  ['P&L', 'Monthly profit report', 'Sales, food cost, salaries and expenses in one printable audit for the month.'],
+  ['Log', 'Controls & audit log', 'Manager PIN for voids, refunds and big discounts. An audit log nobody can edit.']];
+$('#featGrid').innerHTML = FEATS.map(([i, t, d]) => `<div class="card"><div class="ico">${i}</div><h3>${t}</h3><p>${d}</p></div>`).join('');
+let plans = [], cycle = 'monthly', chosen = null, site = { sales_open: true, contact: 'info@zynverix.com' };
+const draw = () => {
+  $('#plans').innerHTML = plans.map((p) => `<div class="card plan ${p.code === 'growth' ? 'hot' : ''}"><h3 style="font-size:24px">${esc(p.name)}</h3><div class="muted">${esc(p.tagline || '')}</div>
+    <div class="price">${money(cycle === 'yearly' ? p.yearly_price : p.monthly_price)} <small>/ ${cycle === 'yearly' ? 'year' : 'month'}</small></div>
+    ${cycle === 'yearly' ? `<div class="small muted">${money(Math.round(p.yearly_price / 12))} a month, billed yearly</div>` : ''}
+    <ul class="ticks">${p.highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>
+    ${site.sales_open ? `<button class="btn ${p.code === 'growth' ? 'primary' : ''}" data-p="${p.code}">Choose ${esc(p.name)}</button>`
+      : `<a class="btn ${p.code === 'growth' ? 'primary' : ''}" href="/download">Start 14-day free trial</a>`}</div>`).join('')
+    + (site.sales_open ? '' : `<p class="small muted" style="grid-column:1/-1">Online buying opens soon. To buy now, email <a href="mailto:${esc(site.contact)}">${esc(site.contact)}</a>.</p>`);
+  document.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => open(b.dataset.p)));
+};
+Promise.all([fetch('/api/plans').then((r) => r.json()), fetch('/api/site').then((r) => r.json()).catch(() => site)]).then(([d, s]) => { plans = d; site = s; draw(); });
+document.querySelectorAll('.cycle button').forEach((b) => (b.onclick = () => { cycle = b.dataset.c; document.querySelectorAll('.cycle button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
+function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get ${chosen.name}`; $('#sPlan').textContent = `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · your license is ready right after payment`;
+  $('#signup').classList.remove('hidden'); $('#signForm').name.focus(); }
+$('#sClose').onclick = () => $('#signup').classList.add('hidden');
+$('#signForm').onsubmit = async (e) => {
+  e.preventDefault(); $('#sErr').textContent = '';
+  const b = Object.fromEntries(new FormData(e.target).entries());
+  try {
+    const r = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...b, plan: chosen.code, cycle }) });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error);
+    try { localStorage.setItem('zyn_session', d.session); } catch {}
+    location.href = d.redirect;
+  } catch (err) { $('#sErr').textContent = err.message; }
+};
+}
+</script>
+</body>
+</html>

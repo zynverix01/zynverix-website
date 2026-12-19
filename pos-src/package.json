@@ -1,0 +1,23 @@
+{
+  "name": "zynverix-pos",
+  "version": "1.0.0",
+  "description": "Zynverix POS: restaurant management system",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "build-demo": "python3 demo/build.py"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.22.3",
+    "qrcode-generator": "^1.5.2"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "devDependencies": {
+    "sql.js": "^1.17.0"
+  }
+}

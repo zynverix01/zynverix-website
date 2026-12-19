@@ -1,0 +1,26 @@
+:root{color-scheme:light;--ink:#14112e;--muted:#5d5a7a;--line:#e4e1f2;--bg:#ffffff;--brand:#4b2fe0;--brand-d:#3a22b8;--mint:#2ee6a6;--night:#120e33;--soft:#f5f3ff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:17px/1.55 "Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);overflow-x:clip}
+button,input,select,textarea{font:inherit;color:var(--ink)}
+a{color:var(--brand)}
+h1,h2,h3{font-family:"Outfit","Inter",system-ui,sans-serif;line-height:1.08;margin:0}
+.wrap{max-width:1200px;margin:0 auto;padding:0 20px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:13px 20px;border-radius:12px;border:1px solid var(--line);background:#fff;font-weight:700;text-decoration:none;color:var(--ink);cursor:pointer;min-height:44px}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}.btn.mint{background:var(--mint);border-color:var(--mint);color:#0b0826}
+.btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
+.btn:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #b6a8ff;outline-offset:2px}
+.muted{color:var(--muted)}.small{font-size:14px}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;background:var(--soft);color:var(--brand-d);font-weight:700;font-size:13px}
+.pill.ok{background:#dff7ec;color:#137a45}.pill.bad{background:#fde2e2;color:#b62a2a}.pill.warn{background:#fff1d1;color:#8a5a00}
+input,select,textarea{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:16px}
+label{display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--muted);font-weight:600}
+.card{background:#fff;border:1px solid var(--line);border-radius:18px;padding:22px}
+.err{color:#c62f2f;font-weight:600;min-height:20px}
+.hidden{display:none!important}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--muted);background:#faf9ff}
+.scroll{overflow-x:auto}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(120px);background:var(--night);color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;transition:transform .2s;z-index:50;max-width:92vw}
+.toast.show{transform:translateX(-50%) translateY(0)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

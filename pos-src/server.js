@@ -1,0 +1,149 @@
+// Zynverix POS — restaurant server (Node.js 22.13+, built-in SQLite). Runs on the restaurant's own PC.
+process.removeAllListeners('warning');
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const { DatabaseSync } = require('node:sqlite');
+const { createApi } = require('./core/api');
+
+const PORT = process.env.PORT || 4000; // 3000 and 8524 are often used by PRA / KPRA fiscal utilities
+const license = require('./license');
+const PUBLIC_KEY = fs.readFileSync(path.join(__dirname, 'license-public.pem'), 'utf8');
+const PORTAL_URL = process.env.ZYNVERIX_PORTAL || 'https://pos.zynverix.com';
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const DB_FILE = path.join(DATA_DIR, 'pos.db');
+
+// Automatic backup: one file per day, refreshed every hour (keeps the last 30 days)
+const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+function backup() {
+  try {
+    if (!fs.existsSync(DB_FILE)) return;
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const d = new Date(); const name = `pos-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.db`;
+    const target = path.join(BACKUP_DIR, name);
+    const tmp = target + '.tmp';
+    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); // refreshed every hour, one file per day
+    fs.renameSync(tmp, target);
+    fs.readdirSync(BACKUP_DIR).filter((f) => f.endsWith('.db')).sort().slice(0, -30).forEach((f) => fs.unlinkSync(path.join(BACKUP_DIR, f)));
+  } catch (e) { console.error('Backup failed:', e.message); }
+}
+
+const db = new DatabaseSync(DB_FILE);
+db.exec('PRAGMA journal_mode = WAL;');
+
+const api = createApi(db, {
+  hashPassword(pw) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    return `${salt}:${crypto.scryptSync(pw, salt, 64).toString('hex')}`;
+  },
+  verifyPassword(pw, stored) {
+    const [salt, hash] = String(stored).split(':');
+    if (!salt || !hash) return false;
+    return crypto.timingSafeEqual(crypto.scryptSync(pw, salt, 64), Buffer.from(hash, 'hex'));
+  },
+  newToken: () => crypto.randomBytes(32).toString('hex'),
+  hmac: (key, msg) => crypto.createHmac('sha256', key).update(msg).digest('hex'),
+  verifyLicense: (key) => license.verify(key, PUBLIC_KEY),
+  portalUrl: PORTAL_URL,
+});
+
+backup();
+setInterval(backup, 60 * 60 * 1000);
+
+// Kitchen printer worker: sends queued kitchen tickets to network thermal printers (raw ESC/POS on port 9100)
+const net = require('net');
+function sendToPrinter(printer, text) {
+  return new Promise((resolve, reject) => {
+    const [host, port] = printer.split(':');
+    const sock = net.createConnection({ host, port: Number(port) || 9100, timeout: 4000 });
+    const ESC = '\x1b', GS = '\x1d';
+    const data = Buffer.concat([Buffer.from(ESC + '@'), Buffer.from(ESC + '!' + '\x10'), Buffer.from(text.split('\n')[0] + '\n'),
+      Buffer.from(ESC + '!' + '\x00'), Buffer.from(text.split('\n').slice(1).join('\n') + '\n\n\n\n', 'latin1'), Buffer.from(GS + 'V' + '\x41' + '\x03')]);
+    sock.on('connect', () => sock.end(data, () => resolve()));
+    sock.on('timeout', () => { sock.destroy(); reject(new Error('printer did not answer')); });
+    sock.on('error', reject);
+  });
+}
+let printing = false;
+setInterval(async () => {
+  if (printing) return; printing = true;
+  try {
+    for (const job of api.printQueue.pending()) {
+      try { await sendToPrinter(job.printer, job.text); api.printQueue.mark(job.id, 'sent'); }
+      catch (e) { api.printQueue.mark(job.id, job.attempts + 1 >= 3 ? 'failed' : 'retry', e.message); }
+    }
+  } catch (e) { console.error('print worker:', e.message); }
+  printing = false;
+}, 2000);
+
+// License renewal: when the PC is online, ask the Zynverix portal for the latest key (renewed, upgraded or cancelled)
+async function refreshLicense() {
+  const st = api.license.state();
+  if (!st.lid) return { status: st.status, note: 'no license key to check' };
+  const res = await fetch(`${PORTAL_URL}/api/licenses/check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lid: st.lid }), signal: AbortSignal.timeout(8000) });
+  const d = await res.json();
+  if (!res.ok) throw new Error(d.error || 'portal error');
+  api.license.checked();
+  if (d.revoked) api.license.revoked(true);
+  else if (d.key && d.key !== undefined) { try { api.license.set(d.key); } catch (e) { throw new Error('portal sent an invalid key: ' + e.message); } }
+  return api.license.state();
+}
+setInterval(() => refreshLicense().catch(() => {}), 6 * 60 * 60 * 1000);
+setTimeout(() => refreshLicense().catch(() => {}), 15000);
+
+// PRA worker: sends paid bills and refunds to PRA (fiscal device or cloud API) in the background, with retries
+let praBusy = false;
+setInterval(async () => {
+  if (praBusy) return; praBusy = true;
+  try {
+    for (const j of api.pra.jobs()) {
+      try {
+        const res = await fetch(j.url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(j.token ? { Authorization: 'Bearer ' + j.token } : {}) },
+          body: JSON.stringify(j.payload), signal: AbortSignal.timeout(10000) });
+        const d = await res.json().catch(() => ({}));
+        if (res.ok && String(d.Code) === '100' && d.InvoiceNumber) api.pra.result(j.id, true, String(d.InvoiceNumber), null, d);
+        else api.pra.result(j.id, false, null, d.Response || d.Errors || ('HTTP ' + res.status), d);
+      } catch (e) { api.pra.result(j.id, false, null, e.message, null); }
+    }
+  } catch (e) { console.error('PRA worker:', e.message); }
+  praBusy = false;
+}, 5000);
+
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+app.post('/api/license/refresh', async (req, res) => {
+  try {
+    const h = req.headers.authorization || '';
+    const me = api.handle('GET', '/api/me', null, null, h.startsWith('Bearer ') ? h.slice(7) : null);
+    if (me.role !== 'admin') return res.status(403).json({ error: 'Only the owner can do this' });
+    res.json(await refreshLicense());
+  } catch (e) { res.status(e.status || 502).json({ error: e.status ? e.message : 'Could not reach the Zynverix portal: ' + e.message, code: e.code }); }
+});
+app.use(express.static(path.join(__dirname, 'public')));
+// Simple protection for the public ordering endpoints (per IP)
+const hits = new Map();
+app.use('/api/public', (req, res, next) => {
+  const key = req.ip + (req.method === 'GET' ? ':r' : ':w'), now = Date.now();
+  const recent = (hits.get(key) || []).filter((t) => now - t < 60000); recent.push(now); hits.set(key, recent);
+  if (recent.length > (req.method === 'GET' ? 180 : 20)) return res.status(429).json({ error: 'Too many requests. Please wait a minute.' });
+  next();
+});
+setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.some((t) => now - t < 60000)) hits.delete(k); }, 60000);
+// Customer pages: table QR / online menu and order tracking
+app.get(['/order', '/order/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'order.html')));
+app.get('/track/:token', (req, res) => res.sendFile(path.join(__dirname, 'public', 'track.html')));
+app.all('/api/*', (req, res) => {
+  const h = req.headers.authorization || '';
+  try {
+    const out = api.handle(req.method, req.path, new URLSearchParams(req.query), req.body, h.startsWith('Bearer ') ? h.slice(7) : null);
+    res.json(out === undefined ? null : out);
+  } catch (e) {
+    if (!e.status) console.error(e);
+    res.status(e.status || 500).json({ error: e.status ? e.message : 'Server error: ' + e.message, code: e.code });
+  }
+});
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+app.listen(PORT, () => console.log(`Zynverix POS running on http://localhost:${PORT}`));

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zynverix POS</title>
+<link rel="icon" href="zynverix.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<!-- LOGIN -->
+<section id="setupView" class="login-wrap hidden">
+  <form id="setupForm" class="login-card wide">
+    <div class="row"><img src="zynverix.svg" alt="" style="width:44px"><div><b style="font-size:20px">Welcome to Zynverix POS</b><div class="muted">Set up your restaurant in one minute</div></div></div>
+    <label>Restaurant name<input name="restaurant_name" required></label>
+    <label>Address<input name="address"></label><label>Phone<input name="phone"></label>
+    <label>Short code for menu items (2 to 5 letters)<input name="code_prefix" maxlength="5" placeholder="e.g. SR"></label>
+    <hr><b>Owner login</b>
+    <label>Your name<input name="owner_name" required></label><label>Username<input name="username" required autocomplete="username"></label>
+    <label>Password (at least 6)<input name="password" type="password" required autocomplete="new-password"></label>
+    <label>Manager PIN for approvals (4 to 6 digits)<input name="pin" inputmode="numeric" maxlength="6"></label>
+    <hr><b>License</b>
+    <label>License key from Zynverix (leave empty to start the 14-day free trial)<textarea name="license_key" rows="2" placeholder="ZYN1.…"></textarea></label>
+    <button class="btn primary block">Finish setup</button><div class="err" id="setupErr"></div>
+  </form>
+</section>
+
+<section id="loginView" class="login-wrap hidden">
+  <form id="loginForm" class="login-card">
+    <img src="zynverix.svg" alt="" class="login-logo" id="lgLogo">
+    <div class="center"><b id="lgName">Zynverix POS</b><div class="muted">Restaurant management · sign in</div></div>
+    <div id="lgLic" class="muted small center"></div>
+    <label>Username<input id="lgUser" autocomplete="username" required></label>
+    <label>Password<input id="lgPass" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary block" type="submit">Log in</button>
+    <div id="lgErr" class="err"></div>
+    <div class="muted small" id="lgHint"></div>
+  </form>
+</section>
+
+<!-- APP -->
+<section id="appView" class="app hidden">
+  <aside class="side">
+    <div class="brand"><img src="zynverix.svg" alt="" id="brandLogo"><div><span id="brandName">Restaurant</span><small>Zynverix POS</small></div></div>
+    <nav id="nav"></nav>
+    <div class="who">
+      <div><b id="whoName"></b> <span id="whoRole" class="pill"></span></div>
+      <div class="who-btns"><button class="btn small" id="btnPw">Password</button><button class="btn small" id="btnLogout">Log out</button></div>
+    </div>
+  </aside>
+
+  <div class="content">
+    <div id="licBanner" class="licbanner hidden"></div>
+    <button id="onlineBtn" class="onlinebtn hidden">Online orders · 0</button>
+    <main id="view-dashboard" class="view"></main>
+    <main id="view-live" class="view"></main>
+    <main id="view-rider" class="view"></main>
+    <main id="view-kitchen" class="view"></main>
+    <main id="view-audit" class="view"></main>
+    <main id="view-tables" class="view"></main>
+    <main id="view-board" class="view"></main>
+    <main id="view-orders" class="view"></main>
+    <main id="view-menu" class="view"></main>
+    <main id="view-warehouse" class="view"></main>
+    <main id="view-staff" class="view"></main>
+    <main id="view-expenses" class="view"></main>
+    <main id="view-cash" class="view"></main>
+    <main id="view-report" class="view"></main>
+    <main id="view-users" class="view"></main>
+    <main id="view-settings" class="view"></main>
+
+    <!-- ORDER screen (dine-in / takeaway / delivery) -->
+    <main id="view-order" class="view order-layout">
+      <div class="menu-side">
+        <div class="row-between">
+          <button class="btn ghost" id="btnBack">← Back</button>
+          <h2 id="orderTitle">Table</h2>
+        </div>
+        <input id="itemSearch" class="search" placeholder="Type item name or code (e.g. broast / SB-0003), Enter adds it">
+        <div id="catChips" class="chips"></div>
+        <div id="itemGrid" class="item-grid"></div>
+      </div>
+      <aside class="cart-side">
+        <div id="custFields" class="cust-fields hidden">
+          <input id="custName" placeholder="Customer name">
+          <input id="custPhone" placeholder="Phone">
+          <textarea id="custAddr" rows="2" placeholder="Delivery address"></textarea>
+        </div>
+        <div class="cart-head"><span id="orderNo" class="muted"></span><span id="orderStatus" class="pill"></span></div>
+        <div id="cartLines" class="cart-lines"></div>
+        <div class="totals">
+          <div><span>Subtotal</span><span id="tSub">0</span></div>
+          <div><span>Discount</span><input id="tDisc" type="number" min="0" value="0"></div>
+          <div id="taxRow"><span id="taxLbl">Tax</span><span id="tTax">0</span></div>
+          <div id="dcRow"><span>Delivery charges</span><span id="tDc">0</span></div>
+          <div class="grand"><span>Total</span><span id="tTotal">0</span></div>
+        </div>
+        <textarea id="orderNote" rows="1" placeholder="Note for kitchen (optional)"></textarea>
+        <div class="cart-actions">
+          <button class="btn primary block" id="btnSave">Accept &amp; send to kitchen</button>
+          <button class="btn block" id="btnPrint">Print receipt</button>
+          <button class="btn accent block" id="btnPay">Take payment &amp; close</button>
+          <button class="btn block hidden" id="btnTrack">Customer tracking link</button>
+          <button class="btn hot block hidden" id="btnRefund">Refund…</button>
+          <div id="refundInfo"></div>
+          <button class="btn danger small" id="btnCancel">Cancel order</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+</section>
+
+<div id="toast" class="toast"></div>
+<div id="rcptModal" class="modal hidden">
+  <div class="paper">
+    <div id="receipt"></div>
+    <div class="modal-actions"><button class="btn ghost" id="btnClosePrev">Close</button><button class="btn primary" id="btnDoPrint">Print</button></div>
+  </div>
+</div>
+<div id="dlg" class="modal hidden"></div>
+
+<script src="vendor/qrcode.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

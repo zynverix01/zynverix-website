@@ -1,0 +1,20 @@
+{
+  "name": "zynverix-portal",
+  "version": "1.0.0",
+  "description": "Zynverix POS website: plans, Safepay checkout, customer accounts, license keys and admin console",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "release": "node scripts/release.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@sfpy/node-core": "^0.4.0",
+    "express": "^4.22.3"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

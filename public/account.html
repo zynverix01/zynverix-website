@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>My account · Zynverix POS</title>
+<link rel="stylesheet" href="site.css"><link rel="icon" href="zynverix.svg">
+<style>
+body{background:#f5f3ff}
+header{background:var(--night);color:#fff}header .wrap{display:flex;align-items:center;gap:12px;height:64px}header img{width:32px}header b{font-family:Outfit,system-ui,sans-serif;font-size:20px}
+header .sp{margin-left:auto}
+main{padding:28px 0 60px}main .wrap{display:flex;flex-direction:column;gap:16px}
+.lic{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:start}
+@media (max-width:700px){.lic{grid-template-columns:1fr}}
+textarea.key{font-family:ui-monospace,monospace;font-size:12px;height:84px;background:#faf9ff}
+.banner{padding:14px 18px;border-radius:14px;font-weight:700}.banner.ok{background:#dff7ec;color:#137a45}.banner.bad{background:#fde2e2;color:#b62a2a}
+.steps{margin:0;padding-left:20px}.steps li{margin:4px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+</style></head>
+<body>
+<header><div class="wrap"><img src="zynverix.svg" alt=""><b>Zynverix POS</b><span class="sp"></span><a class="btn ghost" href="/" style="color:#fff">Website</a><button class="btn ghost hidden" id="out" style="color:#fff">Log out</button></div></header>
+<main><div class="wrap">
+  <div id="msg"></div>
+  <form class="card hidden" id="login" style="max-width:420px;display:flex;flex-direction:column;gap:12px"><h2>Customer login</h2>
+    <label>Email<input name="email" type="email" required autocomplete="email"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+    <button class="btn primary">Log in</button><div class="err" id="lErr"></div><p class="muted small">New here? <a href="/#pricing">Choose a plan</a>.</p></form>
+  <div id="acct" class="hidden"></div>
+</div></main>
+<div class="toast" id="toast"></div>
+<script>
+{
+const $ = (s, el = document) => el.querySelector(s), esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n) => 'Rs ' + Number(n).toLocaleString('en-PK');
+const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
+const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2600); };
+const pay = new URLSearchParams(location.search).get('payment');
+if (pay) $('#msg').innerHTML = pay === 'paid' ? '<div class="banner ok">Payment received. Your license key is below; it is also kept here in your account.</div>'
+  : `<div class="banner bad">${pay === 'cancelled' ? 'Payment was cancelled.' : pay === 'failed' ? 'The payment did not go through. Nothing was charged.' : 'We could not confirm that payment yet. If money was taken, it will show here within a few minutes.'}</div>`;
+async function api(url, opt = {}) { const r = await fetch(url, { ...opt, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (ls.get('zyn_session') || '') } }); const d = await r.json(); if (!r.ok) { const e = new Error(d.error); e.status = r.status; throw e; } return d; }
+async function load() {
+  let d;
+  try { d = await api('/api/account'); } catch (e) { $('#login').classList.remove('hidden'); $('#acct').classList.add('hidden'); $('#out').classList.add('hidden'); return; }
+  $('#login').classList.add('hidden'); $('#out').classList.remove('hidden');
+  const now = Date.now();
+  $('#acct').classList.remove('hidden');
+  $('#acct').innerHTML = `<div class="card"><h2>${esc(d.customer.restaurant)}</h2><div class="muted">${esc(d.customer.name)} · ${esc(d.customer.email)}</div></div>
+    ${d.licenses.map((l) => { const left = Math.ceil((Date.parse(l.expires_at) - now) / 864e5), st = l.status === 'revoked' ? ['bad', 'Cancelled'] : left < 0 ? ['bad', 'Expired'] : left <= 7 ? ['warn', `${left} days left`] : ['ok', 'Active'];
+      return `<div class="card lic"><div><div class="row"><h3>${esc(l.restaurant)}</h3><span class="pill ${st[0]}">${st[1]}</span></div>
+        <div class="muted small">${esc(l.plan_name)} · ${l.cycle} · valid until ${l.expires_at.slice(0, 10)} · license ${esc(l.id)}</div>
+        <label style="margin-top:10px">License key<textarea class="key" readonly>${esc(l.key)}</textarea></label>
+        <div class="row" style="margin-top:8px"><button class="btn" data-copy="${esc(l.id)}">Copy key</button></div></div>
+        <div style="display:flex;flex-direction:column;gap:8px;min-width:200px"><button class="btn primary" data-renew="${esc(l.id)}" data-plan="${l.plan}" data-cycle="${l.cycle}">Renew</button>
+          <select data-up="${esc(l.id)}"><option value="">Change plan…</option><option value="starter">Starter</option><option value="growth">Growth</option><option value="pro">Pro</option></select></div></div>`; }).join('')
+      || '<div class="card">No license yet. <a href="/#pricing">Choose a plan</a>.</div>'}
+    <div class="card"><h3>Install Zynverix POS</h3><ol class="steps"><li>On the restaurant computer, install <a href="https://nodejs.org" target="_blank" rel="noopener">Node.js 22 or newer</a>.</li>
+      <li><a href="/download">Download Zynverix POS</a>, unzip it and double-click <b>start-zynverix.bat</b>.</li><li>Follow the setup screen and paste your license key.</li>
+      <li>Other tills, tablets and phones open the address shown on the screen, over the same WiFi.</li></ol></div>
+    <div class="card"><h3>Payments</h3><div class="scroll"><table><thead><tr><th>#</th><th>Date</th><th>Plan</th><th>Amount</th><th>Method</th><th>Status</th></tr></thead><tbody>
+      ${d.payments.map((p) => `<tr><td>${p.id}</td><td>${(p.paid_at || p.created_at).slice(0, 10)}</td><td>${esc(p.plan)} · ${p.cycle}</td><td>${money(p.amount)}</td><td>${esc(p.gateway)}</td>
+        <td><span class="pill ${p.status === 'paid' ? 'ok' : p.status === 'failed' ? 'bad' : 'warn'}">${p.status}</span></td></tr>`).join('') || '<tr><td colspan="6">None yet</td></tr>'}</tbody></table></div></div>`;
+  document.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => { const t = b.closest('.lic').querySelector('textarea'); t.select(); navigator.clipboard.writeText(t.value).then(() => toast('Key copied'), () => toast('Select the key and copy it')); }));
+  const renew = async (lid, plan, cycle) => { const pw = prompt('Confirm your account password to continue to payment'); if (!pw) return;
+    try { const r = await api('/api/checkout', { method: 'POST', body: JSON.stringify({ email: d.customer.email, password: pw, license_id: lid, plan, cycle }) }); location.href = r.redirect; } catch (e) { toast(e.message); } };
+  document.querySelectorAll('[data-renew]').forEach((b) => (b.onclick = () => renew(b.dataset.renew, b.dataset.plan, b.dataset.cycle)));
+  document.querySelectorAll('[data-up]').forEach((s) => (s.onchange = () => s.value && renew(s.dataset.up, s.value, 'monthly')));
+}
+$('#login').onsubmit = async (e) => { e.preventDefault(); $('#lErr').textContent = '';
+  try { const r = await api('/api/account/login', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target).entries())) }); ls.set('zyn_session', r.token); load(); } catch (err) { $('#lErr').textContent = err.message; } };
+$('#out').onclick = async () => { await api('/api/account/logout', { method: 'POST' }).catch(() => {}); ls.set('zyn_session', null); load(); };
+load();
+}
+</script></body></html>
