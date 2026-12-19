@@ -47,6 +47,9 @@ class E extends Error { constructor(m, s = 400) { super(m); this.status = s; } }
 const str = (v) => (v === undefined || v === null ? '' : String(v).trim());
 const getSet = (k, d = '') => (Q('SELECT value FROM settings WHERE key=?').get(k) || { value: d }).value;
 const setSet = (k, v) => Q('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v));
+// order alerts by email through a form service (Formspree), so no mail server is needed
+const notify = (subject, fields) => { const url = getSet('notify_url'); if (!url) return;
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ _subject: subject, ...fields }) }).catch(() => {}); };
 const log = (who, action, ref, details) => Q('INSERT INTO events(who, action, ref, details) VALUES (?,?,?,?)').run(who || null, action, ref || null, details ? JSON.stringify(details) : null);
 
 // ---------- seed plans and the first admin
@@ -68,6 +71,8 @@ if (!Q('SELECT COUNT(*) c FROM admins').get().c) {
   Q('INSERT INTO admins(email, password_hash) VALUES (?,?)').run(email, hash(pw));
   console.log(process.env.ZYN_ADMIN_PASSWORD ? `Zynverix admin created -> ${email} (password from ZYN_ADMIN_PASSWORD)` : `Zynverix admin created -> ${email} / ${pw}  (change it in the admin console)`);
 }
+// order alerts go to the same form inbox as the zynverix.com contact form, until changed in the console
+if (!Q('SELECT 1 FROM settings WHERE key=?').get('notify_url')) setSet('notify_url', process.env.NOTIFY_URL || 'https://formspree.io/f/mwlvgqyr');
 // 'off' until you decide: plans are shown and the free trial can be downloaded, but nothing can be bought
 if (!getSet('gateway')) { setSet('gateway', 'off'); setSet('safepay_env', 'sandbox'); setSet('site_url', process.env.SITE_URL || `http://localhost:${PORT}`); }
 
@@ -151,7 +156,7 @@ const limit = (n) => (req, res, next) => { const k = req.ip + req.path, now = Da
 
 // public
 app.get('/api/plans', wrap(() => Q('SELECT * FROM plans WHERE active=1 ORDER BY sort').all().map((p) => ({ ...p, features: JSON.parse(p.features), limits: JSON.parse(p.limits), highlights: JSON.parse(p.highlights || '[]') }))));
-app.get('/api/site', wrap(() => ({ sales_open: getSet('gateway') !== 'off', contact: getSet('contact_email') || 'info@zynverix.com' })));
+app.get('/api/site', wrap(() => ({ sales_open: getSet('gateway') !== 'off', mode: getSet('gateway'), contact: getSet('contact_email') || 'info@zynverix.com' })));
 app.post('/api/checkout', limit(10), wrap(async (req) => {
   if (getSet('gateway') === 'off') throw new E('Online buying opens soon. Download the free 14-day trial, or contact us to buy.', 403);
   const b = req.body || {};
@@ -175,11 +180,14 @@ app.post('/api/checkout', limit(10), wrap(async (req) => {
   const pid = Number(Q('INSERT INTO payments(customer_id, license_id, plan, cycle, amount, gateway, token) VALUES (?,?,?,?,?,?,?)').run(c.id, lid, plan.code, cycle, amount, gateway, tok()).lastInsertRowid);
   const p = Q('SELECT * FROM payments WHERE id=?').get(pid);
   const session = tok(); Q('INSERT INTO sessions(token, kind, ref_id) VALUES (?,?,?)').run(session, 'customer', c.id);
-  const redirect = gateway === 'safepay' ? await safepayCheckoutUrl(p) : `/pay/test.html?pid=${p.id}&t=${p.token}`;
+  const redirect = gateway === 'safepay' ? await safepayCheckoutUrl(p) : gateway === 'manual' ? `/pay/manual.html?pid=${p.id}&t=${p.token}` : `/pay/test.html?pid=${p.id}&t=${p.token}`;
+  if (gateway === 'manual') notify(`New order ZP-${p.id}: ${c.restaurant} · ${plan.name} ${cycle} · Rs ${amount}`, { order: `ZP-${p.id}`, restaurant: c.restaurant, name: c.name, email: c.email, phone: c.phone || '', city: c.city || '', plan: `${plan.name} (${cycle})`, amount: `Rs ${amount}`, renewal: lid ? `renews ${lid}` : 'new license', next: 'When the money arrives, open the admin console > Payments and press Mark paid.' });
   return { redirect, session, payment_id: p.id, amount };
 }));
 // test mode: a stand-in payment page so the whole flow can be tried before Safepay keys exist
-app.get('/api/pay/:id', wrap((req) => { const p = Q('SELECT id, plan, cycle, amount, currency, status, gateway, token FROM payments WHERE id=?').get(Number(req.params.id)); if (!p || p.token !== req.query.t) throw new E('Not found', 404); delete p.token; return p; }));
+app.get('/api/pay/:id', wrap((req) => { const p = Q('SELECT id, plan, cycle, amount, currency, status, gateway, token FROM payments WHERE id=?').get(Number(req.params.id)); if (!p || p.token !== req.query.t) throw new E('Not found', 404); delete p.token;
+  if (p.gateway === 'manual') { p.reference = 'ZP-' + p.id; p.instructions = getSet('manual_instructions') || ''; p.contact = getSet('contact_email') || 'info@zynverix.com'; p.whatsapp = getSet('contact_whatsapp') || ''; }
+  return p; }));
 app.post('/api/pay/:id/test-confirm', wrap((req) => {
   if (getSet('gateway') !== 'test') throw new E('Test payments are switched off', 403);
   const p = Q('SELECT * FROM payments WHERE id=?').get(Number(req.params.id)); if (!p || p.token !== req.body.t) throw new E('Not found', 404);
@@ -210,7 +218,10 @@ app.post('/api/licenses/check', limit(30), wrap((req) => {
 }));
 // the POS download: a prebuilt zip if one was uploaded, otherwise built from pos-src/ with this portal's public key
 let posZip = null;
-app.get('/download', (req, res) => {
+const installer = () => { const d = path.join(__dirname, 'downloads'); return fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /^Zynverix-POS-Setup-.*\.exe$/.test(n)).sort().pop() : null; };
+app.get('/api/site/download', wrap(() => { const n = installer(); return { windows: n ? { name: n, version: n.replace(/^Zynverix-POS-Setup-|\.exe$/g, ''), size: fs.statSync(path.join(__dirname, 'downloads', n)).size } : null }; }));
+app.get('/download', (req, res) => { const n = installer(); n ? res.download(path.join(__dirname, 'downloads', n)) : res.redirect('/download/zip'); });
+app.get('/download/zip', (req, res) => {
   const f = path.join(__dirname, 'downloads', 'zynverix-pos.zip');
   if (fs.existsSync(f)) return res.download(f);
   const src = path.join(__dirname, 'pos-src');
@@ -229,7 +240,7 @@ app.get('/api/account', wrap((req) => {
   const c = asCustomer(req);
   return { customer: { name: c.name, email: c.email, phone: c.phone, restaurant: c.restaurant },
     licenses: Q('SELECT l.*, p.name AS plan_name FROM licenses l JOIN plans p ON p.code=l.plan WHERE customer_id=? ORDER BY created_at DESC').all(c.id),
-    payments: Q('SELECT id, license_id, plan, cycle, amount, currency, gateway, status, created_at, paid_at FROM payments WHERE customer_id=? ORDER BY id DESC').all(c.id) };
+    payments: Q(`SELECT id, license_id, plan, cycle, amount, currency, gateway, status, created_at, paid_at, CASE WHEN status='pending' THEN token END token FROM payments WHERE customer_id=? ORDER BY id DESC`).all(c.id) };
 }));
 app.post('/api/account/logout', wrap((req) => { Q('DELETE FROM sessions WHERE token=?').run((req.headers.authorization || '').replace('Bearer ', '')); return { ok: true }; }));
 
@@ -251,13 +262,21 @@ app.get('/api/admin/overview', wrap((req) => {
   return { customers: Q('SELECT COUNT(*) c FROM customers').get().c, active: active.length, expired: lic.filter((l) => l.status === 'active' && Date.parse(l.expires_at) <= Date.now()).length,
     revoked: lic.filter((l) => l.status === 'revoked').length, mrr: Math.round(mrr), revenue_month: rev.v, payments_month: rev.n, by_plan: byPlan, expiring_soon: soon,
     recent: Q(`SELECT p.*, c.restaurant, c.email FROM payments p JOIN customers c ON c.id=p.customer_id ORDER BY p.id DESC LIMIT 10`).all(),
-    events: Q('SELECT * FROM events ORDER BY id DESC LIMIT 20').all(), gateway: getSet('gateway') };
+    events: Q('SELECT * FROM events ORDER BY id DESC LIMIT 20').all(), gateway: getSet('gateway'), pending: Q(`SELECT COUNT(*) n FROM payments WHERE status='pending' AND gateway='manual'`).get().n };
 }));
 app.get('/api/admin/customers', wrap((req) => { asAdmin(req); return Q(`SELECT c.id, c.name, c.email, c.phone, c.restaurant, c.city, c.created_at, (SELECT COUNT(*) FROM licenses WHERE customer_id=c.id) licenses,
   (SELECT COALESCE(SUM(amount),0) FROM payments WHERE customer_id=c.id AND status='paid') paid FROM customers c ORDER BY c.id DESC`).all(); }));
 app.get('/api/admin/licenses', wrap((req) => { asAdmin(req); return Q(`SELECT l.id, l.restaurant, l.plan, l.cycle, l.status, l.expires_at, l.note, l.created_at, l.updated_at, c.email, c.name, c.phone, l.key
   FROM licenses l JOIN customers c ON c.id=l.customer_id ORDER BY l.created_at DESC`).all(); }));
-app.get('/api/admin/payments', wrap((req) => { asAdmin(req); return Q(`SELECT p.id, p.license_id, p.plan, p.cycle, p.amount, p.currency, p.gateway, p.tracker, p.status, p.created_at, p.paid_at, p.note, c.restaurant, c.email
+// manual payments (bank transfer, JazzCash, Easypaisa): confirm when the money has arrived, which issues or extends the license
+app.post('/api/admin/payments/:id/mark-paid', wrap((req) => { const a = asAdmin(req); const p = Q('SELECT * FROM payments WHERE id=?').get(Number(req.params.id));
+  if (!p) throw new E('Payment not found', 404); if (p.status === 'paid') throw new E('This payment is already marked paid');
+  const note = str(req.body?.note) || 'manual payment confirmed'; Q('UPDATE payments SET note=? WHERE id=?').run(note, p.id);
+  const lid = markPaid(p.id, note); log(a.email, 'payment_confirmed', 'ZP-' + p.id, { license: lid, note }); return { ok: true, license_id: lid }; }));
+app.post('/api/admin/payments/:id/cancel', wrap((req) => { const a = asAdmin(req); const p = Q('SELECT * FROM payments WHERE id=?').get(Number(req.params.id));
+  if (!p || p.status !== 'pending') throw new E('Only a waiting payment can be cancelled'); Q(`UPDATE payments SET status='failed', note=? WHERE id=?`).run(str(req.body?.note) || 'cancelled', p.id);
+  log(a.email, 'payment_cancelled', 'ZP-' + p.id); return { ok: true }; }));
+app.get('/api/admin/payments', wrap((req) => { asAdmin(req); return Q(`SELECT p.id, p.license_id, p.plan, p.cycle, p.amount, p.currency, p.gateway, p.tracker, p.status, p.created_at, p.paid_at, p.note, c.restaurant, c.email, c.phone, c.name
   FROM payments p JOIN customers c ON c.id=p.customer_id ORDER BY p.id DESC LIMIT 500`).all(); }));
 // issue a license by hand (bank transfer, cash, a free pilot): records a manual payment too
 app.post('/api/admin/licenses', wrap((req) => {
@@ -300,12 +319,12 @@ app.put('/api/admin/plans/:code', wrap((req) => {
   log(a.email, 'plan_changed', p.code, b);
   return planRow(p.code);
 }));
-app.get('/api/admin/settings', wrap((req) => { asAdmin(req); return { gateway: getSet('gateway'), contact_email: getSet('contact_email') || 'info@zynverix.com', safepay_env: getSet('safepay_env'), safepay_api_key: getSet('safepay_api_key'),
+app.get('/api/admin/settings', wrap((req) => { asAdmin(req); return { gateway: getSet('gateway'), contact_email: getSet('contact_email') || 'info@zynverix.com', contact_whatsapp: getSet('contact_whatsapp') || '', manual_instructions: getSet('manual_instructions') || '', notify_url: getSet('notify_url') || '', safepay_env: getSet('safepay_env'), safepay_api_key: getSet('safepay_api_key'),
   safepay_secret_set: !!getSet('safepay_secret'), site_url: getSet('site_url'), public_key: PUBLIC_KEY }; }));
 app.put('/api/admin/settings', wrap((req) => {
   const a = asAdmin(req), b = req.body || {};
-  if (b.gateway && !['test', 'safepay'].includes(b.gateway)) throw new E('Gateway must be test or safepay');
-  for (const k of ['gateway', 'safepay_env', 'safepay_api_key', 'site_url', 'contact_email']) if (b[k] !== undefined) setSet(k, str(b[k]));
+  if (b.gateway && !['off', 'manual', 'test', 'safepay'].includes(b.gateway)) throw new E('Unknown payment mode');
+  for (const k of ['gateway', 'safepay_env', 'safepay_api_key', 'site_url', 'contact_email', 'contact_whatsapp', 'manual_instructions', 'notify_url']) if (b[k] !== undefined) setSet(k, str(b[k]));
   if (str(b.safepay_secret)) setSet('safepay_secret', str(b.safepay_secret));
   safepayClient = null; log(a.email, 'settings_changed', null, { ...b, safepay_secret: b.safepay_secret ? '(set)' : undefined });
   return { ok: true };

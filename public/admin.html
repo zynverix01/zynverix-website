@@ -51,7 +51,7 @@ const tile = (k, v, c = '') => `<div class="tile ${c}"><div class="k">${k}</div>
 const V = {};
 V.overview = guard(async () => {
   const d = await api('/api/admin/overview');
-  $('#main').innerHTML = `<h2>Overview</h2>${d.gateway === 'off' ? '<div class="card" style="background:#eef6ff"><b>Buying is switched off.</b> Visitors see the plans and can download the free trial. Turn on Test or Safepay under Payment gateway when you are ready to sell.</div>' : ''}${d.gateway === 'test' ? '<div class="card" style="background:#fff8e1"><b>Payments are in test mode.</b> No real money is taken. Add your Safepay keys under Payment gateway to go live.</div>' : ''}
+  $('#main').innerHTML = `<h2>Overview</h2>${d.pending ? `<div class="card" style="background:#fff3e0"><b>${d.pending} payment${d.pending > 1 ? 's' : ''} waiting for you to confirm.</b> Check your bank or wallet, then press <b>Mark paid</b> under Payments. <button class="btn" onclick="document.querySelector('[data-v=payments]').click()">Open payments</button></div>` : ''}${d.gateway === 'off' ? '<div class="card" style="background:#eef6ff"><b>Buying is switched off.</b> Visitors see the plans and can download the free trial. Turn on Test or Safepay under Payment gateway when you are ready to sell.</div>' : ''}${d.gateway === 'test' ? '<div class="card" style="background:#fff8e1"><b>Payments are in test mode.</b> No real money is taken. Add your Safepay keys under Payment gateway to go live.</div>' : ''}
     <div class="tiles">${tile('Monthly recurring revenue', money(d.mrr), 'hl')}${tile('Active licenses', d.active)}${tile('Customers', d.customers)}${tile('Revenue this month', money(d.revenue_month))}
       ${tile('Payments this month', d.payments_month)}${tile('Expired', d.expired)}${tile('Revoked', d.revoked)}</div>
     <div class="row">${Object.entries(d.by_plan).map(([p, n]) => `<span class="pill">${esc(p)}: ${n}</span>`).join('')}</div>
@@ -88,9 +88,14 @@ V.customers = guard(async () => {
 });
 V.payments = guard(async () => {
   const rows = await api('/api/admin/payments');
-  $('#main').innerHTML = `<h2>Payments</h2><div class="card scroll"><table><thead><tr><th>#</th><th>Date</th><th>Restaurant</th><th>Plan</th><th>Amount</th><th>Gateway</th><th>Safepay tracker</th><th>License</th><th>Status</th></tr></thead><tbody>
+  $('#main').innerHTML = `<h2>Payments</h2><div class="card scroll"><table><thead><tr><th>#</th><th>Date</th><th>Restaurant</th><th>Plan</th><th>Amount</th><th>Method</th><th>Reference / note</th><th>License</th><th>Status</th><th></th></tr></thead><tbody>
     ${rows.map((p) => `<tr><td>${p.id}</td><td>${(p.paid_at || p.created_at).slice(0, 16)}</td><td>${esc(p.restaurant)}<div class="muted small">${esc(p.email)}</div></td><td>${esc(p.plan)} · ${p.cycle}</td><td>${money(p.amount)}</td>
-      <td>${esc(p.gateway)}</td><td class="small">${esc(p.tracker || '')}</td><td>${esc(p.license_id || '')}</td><td><span class="pill ${p.status === 'paid' ? 'ok' : p.status === 'failed' ? 'bad' : 'warn'}">${p.status}</span></td></tr>`).join('') || '<tr><td colspan="9" class="muted">None yet</td></tr>'}</tbody></table></div>`;
+      <td>${esc(p.gateway)}</td><td class="small">ZP-${p.id}${p.tracker ? ' · ' + esc(p.tracker) : ''}${p.note ? '<div class="muted">' + esc(p.note) + '</div>' : ''}${p.phone ? '<div class="muted">' + esc(p.phone) + '</div>' : ''}</td><td>${esc(p.license_id || '')}</td>
+      <td><span class="pill ${p.status === 'paid' ? 'ok' : p.status === 'failed' ? 'bad' : 'warn'}">${p.status === 'pending' ? 'waiting' : p.status}</span></td>
+      <td>${p.status === 'pending' ? `<div class="row"><button class="btn primary" data-paid="${p.id}">Mark paid</button><button class="btn" data-cancel="${p.id}">Cancel</button></div>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">None yet</td></tr>'}</tbody></table></div>`;
+  $$('[data-paid]').forEach((b) => (b.onclick = guard(async () => { const n = prompt('Payment received? Add a note (e.g. bank transaction ID). The license key is issued at once.', 'Bank transfer'); if (n === null) return;
+    const r = await api(`/api/admin/payments/${b.dataset.paid}/mark-paid`, 'POST', { note: n }); toast(`Paid · license ${r.license_id} is in the customer's account`); V.payments(); })));
+  $$('[data-cancel]').forEach((b) => (b.onclick = guard(async () => { if (!confirm('Cancel this order? No license is issued.')) return; await api(`/api/admin/payments/${b.dataset.cancel}/cancel`, 'POST', {}); toast('Cancelled'); V.payments(); })));
 });
 V.plans = guard(async () => {
   const plans = await api('/api/admin/plans');
@@ -114,11 +119,14 @@ V.plans = guard(async () => {
 V.settings = guard(async () => {
   const s = await api('/api/admin/settings');
   $('#main').innerHTML = `<h2>Payment gateway</h2><form class="card form" id="gw">
-      <label>Mode<select name="gateway"><option value="off" ${s.gateway === 'off' ? 'selected' : ''}>Off (show plans, no buying yet)</option><option value="test" ${s.gateway === 'test' ? 'selected' : ''}>Test (no real money)</option><option value="safepay" ${s.gateway === 'safepay' ? 'selected' : ''}>Safepay (live card & wallet payments)</option></select></label>
+      <label>Mode<select name="gateway"><option value="off" ${s.gateway === 'off' ? 'selected' : ''}>Off (show plans, no buying yet)</option><option value="manual" ${s.gateway === 'manual' ? 'selected' : ''}>Bank transfer / JazzCash / Easypaisa (you confirm each payment)</option><option value="test" ${s.gateway === 'test' ? 'selected' : ''}>Test (no real money)</option><option value="safepay" ${s.gateway === 'safepay' ? 'selected' : ''}>Safepay (live card & wallet payments)</option></select></label>
       <label>Safepay environment<select name="safepay_env"><option value="sandbox" ${s.safepay_env === 'sandbox' ? 'selected' : ''}>Sandbox</option><option value="production" ${s.safepay_env === 'production' ? 'selected' : ''}>Production</option></select></label>
       <label>Safepay public API key<input name="safepay_api_key" value="${esc(s.safepay_api_key || '')}"></label>
       <label>Safepay secret key ${s.safepay_secret_set ? '(saved, leave empty to keep)' : ''}<input name="safepay_secret" type="password"></label>
       <label>Contact email shown to buyers<input name="contact_email" type="email" value="${esc(s.contact_email || '')}"></label>
+      <label>WhatsApp number shown to buyers<input name="contact_whatsapp" value="${esc(s.contact_whatsapp || '')}" placeholder="+92 300 0000000"></label>
+      <label style="grid-column:1/-1">How to pay (shown to buyers in bank transfer mode)<textarea name="manual_instructions" rows="6" placeholder="Bank: …&#10;Account title: …&#10;IBAN: …&#10;JazzCash / Easypaisa: 03xx-xxxxxxx (account name)">${esc(s.manual_instructions || '')}</textarea></label>
+      <label style="grid-column:1/-1">Order alerts are sent to this form address (Formspree), which emails you<input name="notify_url" value="${esc(s.notify_url || '')}"></label>
       <label style="grid-column:1/-1">This website's address (for Safepay to send customers back)<input name="site_url" value="${esc(s.site_url || '')}" placeholder="https://pos.zynverix.com"></label>
       <button class="btn primary">Save</button></form>
     <div class="card small"><b>Safepay setup.</b> In the Safepay merchant dashboard, set the webhook URL to <code>${esc((s.site_url || '').replace(/\/$/, ''))}/api/webhooks/safepay</code>. Payments are confirmed by asking Safepay for the payment's status before any license is issued. Try the sandbox before switching to production.</div>

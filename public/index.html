@@ -64,7 +64,7 @@ footer{background:var(--night);color:#bdb6ee;padding:40px 0}footer a{color:#fff}
   <div><span class="pill" style="background:rgba(46,230,166,.15);color:var(--mint)">Made for restaurants in Pakistan</span>
     <h1 style="margin-top:14px">Your whole restaurant, <em>one screen</em>. Even when the internet goes.</h1>
     <p>Billing and tables, kitchen screens, table QR and online orders, live rider tracking, warehouses with recipes in grams, staff salaries, PRA e-IMS invoices and a monthly profit report.</p>
-    <div class="ctas"><a class="btn mint" href="/demo/" target="_blank" rel="noopener">Try the live demo</a><a class="btn ghost" href="/download">Download · 14 days free</a><a class="btn ghost" href="#pricing">See plans</a></div>
+    <div class="ctas"><a class="btn mint" href="/demo/" target="_blank" rel="noopener">Try the live demo</a><a class="btn ghost" href="/download">Download for Windows · 14 days free</a><a class="btn ghost" href="#pricing">See plans</a></div>
     <div class="trust"><span><b>Runs on your own PC</b> · no monthly cloud bill</span><span><b>PRA e-IMS</b> built in</span><span><b>Urdu</b> menu names</span></div>
   </div>
   <img class="shot" src="img/live.webp" alt="Zynverix POS live view: today's sales, kitchen load, riders and recent activity" width="1200" height="854">
@@ -99,6 +99,7 @@ footer{background:var(--night);color:#bdb6ee;padding:40px 0}footer a{color:#fff}
 <section id="faq"><div class="wrap faq">
   <h2>Questions</h2>
   <details><summary>Does it work without internet?</summary><p>Yes. Zynverix POS runs on a computer in your restaurant. Billing, kitchen screens, tables and reports keep working when the internet is down. PRA invoices wait in a queue and go out when the internet is back. Online orders, tracking links and rider GPS need internet.</p></details>
+  <details><summary>How do I install it?</summary><p>Download the Windows installer and run it on the restaurant's main PC. It adds a Zynverix POS icon to the desktop and starts by itself with Windows. Nothing else to install. Your data stays on that PC and is kept when you update.</p></details>
   <details><summary>How does the license work?</summary><p>After you pay, your account shows a license key. Paste it in Settings → License. The POS checks it on the computer itself, so no internet is needed. When you renew, the POS picks up the new key by itself the next time it is online.</p></details>
   <details><summary>What happens if I don't renew?</summary><p>You get a 7-day grace period. After that the POS becomes read-only: you can see all your data and reports, but cannot take new orders until you renew. Nothing is deleted.</p></details>
   <details><summary>Is PRA e-IMS included?</summary><p>Yes, in every plan. It works with the PRA fiscal device program or PRA's cloud API using the POS ID and token PRA gives you. The PRA invoice number and QR code print on every receipt.</p></details>
@@ -148,7 +149,7 @@ const draw = () => {
 };
 Promise.all([fetch('/api/plans').then((r) => r.json()), fetch('/api/site').then((r) => r.json()).catch(() => site)]).then(([d, s]) => { plans = d; site = s; draw(); });
 document.querySelectorAll('.cycle button').forEach((b) => (b.onclick = () => { cycle = b.dataset.c; document.querySelectorAll('.cycle button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
-function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get ${chosen.name}`; $('#sPlan').textContent = `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · your license is ready right after payment`;
+function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get ${chosen.name}`; $('#sPlan').textContent = site.mode === 'manual' ? `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · pay by bank transfer, JazzCash or Easypaisa; your license key is ready once we confirm it` : `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · your license is ready right after payment`;
   $('#signup').classList.remove('hidden'); $('#signForm').name.focus(); }
 $('#sClose').onclick = () => $('#signup').classList.add('hidden');
 $('#signForm').onsubmit = async (e) => {
