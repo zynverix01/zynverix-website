@@ -25,3 +25,14 @@ figcaption { margin-top: 10px; font-size: 14px; color: var(--on-light-muted); }
   .pos-phones { grid-template-columns: 1fr 1fr; }
   .pos-phones-text { grid-column: 1 / -1; }
 }
+/* product listing card (used on /products/ and the homepage) */
+.prod-card { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 0; border-radius: var(--r); overflow: hidden; background: var(--white); border: 1px solid var(--line-light); box-shadow: var(--shadow-soft); color: var(--ink); }
+.prod-card .prod-img { background: var(--deep); padding: 28px; display: grid; place-items: center; }
+.prod-card .prod-img img { width: 100%; height: auto; border-radius: var(--r-sm); box-shadow: var(--shadow); display: block; }
+.prod-card .prod-body { padding: 36px; display: flex; flex-direction: column; gap: 14px; }
+.prod-card h3 { font: 800 30px/1.1 var(--display); margin: 0; }
+.prod-card p { color: var(--on-light-muted); margin: 0; }
+.prod-card .prod-price { font-weight: 600; color: var(--ink); }
+.prod-card .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.prod-soon { border: 1.5px dashed var(--line-light); border-radius: var(--r); padding: 28px; color: var(--on-light-muted); text-align: center; margin-top: 24px; }
+@media (max-width: 900px) { .prod-card { grid-template-columns: 1fr; } .prod-card .prod-body { padding: 24px; } }

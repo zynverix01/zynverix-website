@@ -18,6 +18,7 @@ Key facts:
 - [AI Chatbots](https://zynverix.com/services/ai-chatbots/): AI chatbots for your website, WhatsApp, Instagram and Facebook that answer questions and book customers 24/7.
 
 ## Products
+- [All products](https://zynverix.com/products/)
 - [Zynverix POS](https://zynverix.com/products/pos/): Restaurant POS and management software for Pakistan: billing, kitchen screens, QR and online ordering, rider tracking, warehouses and recipes in grams, salaries and PRA e-IMS invoices. Runs offline on a restaurant PC. Plans from Rs 2,500 a month, 14-day free trial. Demo and download at https://pos.zynverix.com
 
 ## Company
