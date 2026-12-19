@@ -17,6 +17,9 @@ Key facts:
 - [AI Call Agents](https://zynverix.com/services/ai-call-agents/): AI voice agents that answer calls 24/7, book appointments, answer questions and pass important calls to your team.
 - [AI Chatbots](https://zynverix.com/services/ai-chatbots/): AI chatbots for your website, WhatsApp, Instagram and Facebook that answer questions and book customers 24/7.
 
+## Products
+- [Zynverix POS](https://zynverix.com/products/pos/): Restaurant POS and management software for Pakistan: billing, kitchen screens, QR and online ordering, rider tracking, warehouses and recipes in grams, salaries and PRA e-IMS invoices. Runs offline on a restaurant PC. Plans from Rs 2,500 a month, 14-day free trial. Demo and download at https://pos.zynverix.com
+
 ## Company
 - [Industries](https://zynverix.com/industries/): how we help each type of business
 - [How it works](https://zynverix.com/how-it-works/): our five-step process

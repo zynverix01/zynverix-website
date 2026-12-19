@@ -1,0 +1,27 @@
+/* Zynverix POS product page: extras on top of assets/zv.css */
+.pos-note { margin-top: 14px; font-size: 14px; color: var(--on-dark-muted); }
+.pos-shot { margin: 0; border-radius: var(--r-sm); overflow: hidden; border: 1px solid var(--line-dark); box-shadow: var(--shadow); background: var(--deep); }
+.pos-shot img, .pos-gallery img, .pos-phones img { display: block; width: 100%; height: auto; }
+.pos-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.pos-gallery figure, .pos-phones figure { margin: 0; }
+.pos-gallery img { border-radius: var(--r-sm); border: 1px solid var(--line-light); box-shadow: var(--shadow-soft); }
+figcaption { margin-top: 10px; font-size: 14px; color: var(--on-light-muted); }
+.pos-phones { display: grid; grid-template-columns: 220px 220px minmax(0, 1fr); gap: 32px; align-items: center; margin-top: 56px; }
+.pos-phones img { border-radius: 26px; border: 6px solid #0B1C24; box-shadow: var(--shadow); }
+.pos-phones-text h3 { font: 700 26px/1.2 var(--display); margin-bottom: 12px; }
+.pos-phones-text p { color: var(--on-light-muted); margin-bottom: 22px; }
+.pos-plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: stretch; }
+.pos-plan { position: relative; display: flex; flex-direction: column; gap: 10px; }
+.pos-plan p { color: var(--on-light-muted); }
+.pos-plan.hot { border: 2px solid var(--ink); }
+.pos-badge { position: absolute; top: -13px; left: 24px; background: var(--ink); color: var(--on-dark); font: 600 12px/1 var(--font); padding: 7px 12px; border-radius: var(--pill); }
+.pos-price { font: 800 36px/1.1 var(--display); color: var(--ink); margin: 6px 0 8px; }
+.pos-price small { font: 500 15px/1 var(--font); color: var(--on-light-muted); }
+.pos-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.pos-list li { display: flex; gap: 10px; align-items: flex-start; color: var(--ink); }
+.pos-list .ic { width: 18px; height: 18px; flex: none; margin-top: 3px; stroke: currentColor; fill: none; stroke-width: 2.2; color: #2f7be8; }
+@media (max-width: 960px) {
+  .pos-plans, .pos-gallery { grid-template-columns: 1fr; }
+  .pos-phones { grid-template-columns: 1fr 1fr; }
+  .pos-phones-text { grid-column: 1 / -1; }
+}
