@@ -706,7 +706,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin:20px}
       [/^\/api\/reports\/monthly\b/, 'monthly_report'], [/^\/api\/audit\b/, 'audit'], [/^\/api\/(kds|kots)\b/, 'kds'], [/^\/api\/board\b/, 'takeaway_delivery'],
       [/^\/api\/(rider|riders)\b/, 'riders'], [/^\/api\/tables\/qr\b/, 'qr_ordering'], [/^\/api\/live\b/, 'live_dashboard'], [/^\/api\/pra\b/, 'pra'],
     ];
-    const ALWAYS_OPEN = /^\/api\/(login|logout|me|license|public\/(setup|license|branding))/;
+    const ALWAYS_OPEN = /^\/api\/(login|logout|me|license|public\/(setup|license|branding|login-users))/;
 
     // ---------------------------------------------------------------- routes
     const routes = [];
@@ -753,6 +753,8 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin:20px}
     });
 
     // --- auth
+    // the "Who's working?" login screen: names and roles only, never passwords
+    R('GET', '/api/public/login-users', null, () => S('SELECT username, full_name, role FROM users WHERE active=1 ORDER BY full_name').all());
     R('POST', '/api/login', null, ({ body }) => {
       const u = S('SELECT * FROM users WHERE username=?').get(String(body.username || '').trim().toLowerCase());
       if (!u || !u.active || !opts.verifyPassword(String(body.password || ''), u.password_hash)) fail('Wrong username or password', 401);

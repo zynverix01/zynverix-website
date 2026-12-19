@@ -82,10 +82,38 @@ function logoutLocal() {
   state.token = null; state.user = null; store.del('pos_token'); clearInterval(state.onlineTimer);
   $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden');
 }
+// "Who's working?": pick your role, then your name, then type your password
+const ROLE_ICON = { admin: '👑', manager: '🧑‍💼', cashier: '💵', waiter: '🍽️', delivery: '🛵', kitchen: '👨‍🍳', warehouse: '📦', rider: '🏍️' };
+const ROLE_ORDER = ['cashier', 'waiter', 'kitchen', 'delivery', 'rider', 'warehouse', 'manager', 'admin'];
+const loginUI = (() => {
+  let users = [], chosen = null, manual = false;
+  const steps = (k) => { ['Role', 'User', 'Pass'].forEach((x) => $('#lgStep' + x).classList.toggle('hidden', x !== k)); $('#lgErr').textContent = ''; };
+  const initials = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const pass = (u) => { chosen = u; manual = !u; steps('Pass');
+    $('#lgUserWrap').classList.toggle('hidden', !manual); $('#lgAvatar').textContent = u ? initials(u.full_name) : '?';
+    $('#lgMeName').textContent = u ? u.full_name : 'Sign in'; $('#lgMeRole').textContent = u ? ROLE_LABEL[u.role] : 'with your username';
+    setTimeout(() => (manual ? $('#lgUser') : $('#lgPass')).focus(), 30); };
+  const pickRole = (role) => { const list = users.filter((u) => u.role === role);
+    if (list.length === 1) return pass(list[0]);
+    steps('User'); $('#lgRoleTitle').textContent = `${ROLE_LABEL[role]}: who are you?`;
+    $('#lgPeople').innerHTML = list.map((u) => `<button type="button" class="person" data-u="${esc(u.username)}"><span class="lg-avatar">${esc(initials(u.full_name))}</span>${esc(u.full_name)}</button>`).join('');
+    $$('#lgPeople [data-u]').forEach((b) => (b.onclick = () => pass(users.find((u) => u.username === b.dataset.u)))); };
+  const show = async () => {
+    try { users = await (await fetch('/api/public/login-users')).json(); } catch { users = []; }
+    if (!Array.isArray(users) || !users.length) return pass(null);
+    const roles = ROLE_ORDER.filter((r) => users.some((u) => u.role === r));
+    $('#lgRoles').innerHTML = roles.map((r) => `<button type="button" class="role" data-r="${r}"><span>${ROLE_ICON[r] || '👤'}</span>${esc(ROLE_LABEL[r])}</button>`).join('');
+    $$('#lgRoles [data-r]').forEach((b) => (b.onclick = () => pickRole(b.dataset.r)));
+    steps('Role');
+  };
+  $('#lgBack').onclick = () => show();
+  $('#lgManual').onclick = () => pass(null);
+  return { show, user: () => (manual ? $('#lgUser').value : chosen?.username || '') };
+})();
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault(); $('#lgErr').textContent = '';
   try {
-    const r = await api('POST', '/api/login', { username: $('#lgUser').value, password: $('#lgPass').value });
+    const r = await api('POST', '/api/login', { username: loginUI.user(), password: $('#lgPass').value });
     state.token = r.token; store.set('pos_token', r.token); $('#lgPass').value = ''; await boot();
   } catch (err) { $('#lgErr').textContent = err.message; }
 });
@@ -209,6 +237,7 @@ async function preLogin() {
     $('#lgName').textContent = b.restaurant_name || 'Zynverix POS';
     if (b.logo) $('#lgLogo').src = b.logo;
     $('#lgLic').textContent = b.license ? (b.license.status === 'trial' ? `Free trial · ${b.license.days_left} days left` : ['expired', 'revoked', 'none'].includes(b.license.status) ? 'Subscription ended: sign in as the owner to renew' : `${b.license.plan_name} plan`) : '';
+    await loginUI.show();
   } catch {}
 }
 // first-run wizard: restaurant, logo & colours, owner login, finish
@@ -223,25 +252,54 @@ const wizard = (() => {
     $$('[data-c]', f).forEach((i) => { i.value = theme[i.dataset.c]; });
   };
   const sync = () => { drawPresets(); preview(); applyTheme(theme); };
-  const need = { 0: ['restaurant_name'], 2: ['owner_name', 'username', 'password'] };
+  const need = { 1: ['restaurant_name'], 3: ['owner_name', 'username', 'password'] };
+  let conn = null, offline = false, pollT = null;
   const check = () => {
     for (const n of need[step] || []) if (!val(n)) { f.elements[n].focus(); throw new Error('Please fill in the fields marked *'); }
-    if (step === 2 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
-    if (step === 2 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
+    if (step === 0 && !conn && !offline) throw new Error('Sign in first, or choose to set up without an account');
+    if (step === 3 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
+    if (step === 3 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
   };
   const go = (n) => {
-    step = Math.max(0, Math.min(3, n)); $('#setupErr').textContent = '';
+    step = Math.max(0, Math.min(4, n)); $('#setupErr').textContent = '';
     panes.forEach((p, i) => p.classList.toggle('hidden', i !== step)); dots.forEach((d, i) => { d.classList.toggle('on', i === step); d.classList.toggle('done', i < step); });
-    $('#wzBack').classList.toggle('invisible', step === 0); $('#wzNext').classList.toggle('hidden', step === 3); $('#wzFinish').classList.toggle('hidden', step !== 3);
-    if (step === 1) sync();
-    if (step === 3) $('#wzSummary').innerHTML = `<div class="row"><img src="${esc(logo || 'zynverix.svg')}" alt="" style="width:52px;height:52px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#fff">
-      <div><b>${esc(val('restaurant_name'))}</b><div class="muted small">${esc(val('address'))}</div><div class="muted small">Owner: ${esc(val('owner_name'))} (${esc(val('username'))}) · ${esc((PRESETS.find((p) => p.id === preset) || { name: 'Custom colours' }).name)}</div></div></div>`;
-    const first = panes[step].querySelector('input'); if (first && step !== 1) setTimeout(() => first.focus(), 30);
+    $('#wzBack').classList.toggle('invisible', step === 0); $('#wzNext').classList.toggle('hidden', step === 4 || (step === 0 && !conn && !offline)); $('#wzFinish').classList.toggle('hidden', step !== 4);
+    if (step === 2) sync();
+    $('#wzKeyWrap').classList.toggle('hidden', !!conn);
+    if (step === 4) $('#wzSummary').innerHTML = `<div class="row"><img src="${esc(logo || 'zynverix.svg')}" alt="" style="width:52px;height:52px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#fff">
+      <div><b>${esc(val('restaurant_name'))}</b><div class="muted small">${esc(val('address'))}</div><div class="muted small">Owner: ${esc(val('owner_name'))} (${esc(val('username'))}) · ${esc((PRESETS.find((p) => p.id === preset) || { name: 'Custom colours' }).name)}</div>${conn ? `<div class="small" style="margin-top:4px">✓ ${esc(conn.plan)} · linked to ${esc(conn.email)} · until ${esc(String(conn.expires_at).slice(0, 10))}</div>` : ''}</div></div>`;
+    const first = panes[step].querySelector('input'); if (first && step !== 2) setTimeout(() => first.focus(), 30);
   };
+  // step 1: sign up / sign in on zynverix.com (Google or email); this PC waits and then collects the license
+  const connState = (html) => { const el = $('#wzConnState'); el.innerHTML = html; el.classList.remove('hidden'); };
+  const finishConnect = (d) => {
+    conn = d; clearInterval(pollT); f.elements.license_key.value = d.license_key || '';
+    if (!val('restaurant_name') && d.restaurant) f.elements.restaurant_name.value = d.restaurant;
+    if (!val('phone') && d.phone) f.elements.phone.value = d.phone;
+    if (!val('owner_name') && d.name) f.elements.owner_name.value = d.name;
+    if (!val('username') && d.email) f.elements.username.value = d.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 20);
+    connState(`<b>✓ Signed in as ${esc(d.email)}</b><div class="small muted">${esc(d.plan)} · valid until ${esc(String(d.expires_at).slice(0, 10))}</div>`);
+    $('#wzConnect').classList.add('hidden'); $('#wzOffline').classList.add('hidden'); setTimeout(() => go(1), 900);
+  };
+  $('#wzConnect').onclick = async () => {
+    $('#setupErr').textContent = '';
+    const tab = window.open('about:blank', '_blank');
+    try {
+      const r = await api('POST', '/api/public/connect/start');
+      if (tab) tab.location = r.url; else window.open(r.url, '_blank');
+      connState(`<span class="spin"></span> Waiting for you to sign in on the page that just opened… <a href="${esc(r.url)}" target="_blank" rel="noopener">Open it again</a>`);
+      clearInterval(pollT); const until = Date.now() + 15 * 60000;
+      pollT = setInterval(async () => {
+        if (Date.now() > until) { clearInterval(pollT); return connState('The sign-in link expired. Press the button again.'); }
+        try { const d = await api('GET', '/api/public/connect/poll?code=' + encodeURIComponent(r.code)); if (d.status === 'approved') finishConnect(d); } catch {}
+      }, 2500);
+    } catch (err) { if (tab) tab.close(); $('#setupErr').textContent = err.message; }
+  };
+  $('#wzOffline').onclick = () => { offline = true; clearInterval(pollT); go(1); };
   $('#wzNext').onclick = () => { try { check(); go(step + 1); } catch (e) { $('#setupErr').textContent = e.message; } };
   $('#wzBack').onclick = () => go(step - 1);
   dots.forEach((d, i) => (d.onclick = () => { if (i < step) go(i); }));
-  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && step < 3) { e.preventDefault(); $('#wzNext').click(); } });
+  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && step < 4) { e.preventDefault(); $('#wzNext').click(); } });
   f.elements.restaurant_name.addEventListener('input', preview);
   $('#wzLogoFile').onchange = async (e) => { const file = e.target.files[0]; if (!file) return;
     try { logo = await readLogo(file); $('#wzLogoImg').src = logo; const t = await logoColours(logo); if (t && preset === PRESETS[0].id) { theme = t; preset = 'logo'; } sync(); } catch (err) { $('#setupErr').textContent = err.message; } };
@@ -251,7 +309,7 @@ const wizard = (() => {
   f.addEventListener('submit', async (e) => {
     e.preventDefault(); $('#setupErr').textContent = '';
     const b = Object.fromEntries(new FormData(f).entries());
-    if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin;
+    if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin; if (conn) b.owner_email = conn.email;
     Object.assign(b, { logo: logo || undefined, theme_preset: preset, theme_primary: theme.primary, theme_sidebar: theme.sidebar, theme_highlight: theme.highlight, theme_accent: theme.accent });
     const btn = $('#wzFinish'); btn.disabled = true;
     try {

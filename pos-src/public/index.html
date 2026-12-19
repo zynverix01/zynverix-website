@@ -13,17 +13,24 @@
 <!-- LOGIN -->
 <section id="setupView" class="login-wrap hidden">
   <form id="setupForm" class="login-card wizard" novalidate>
-    <div class="wz-head"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:19px">Set up your restaurant</b><div class="muted">Four short steps, then your own dashboard opens</div></div></div>
-    <ol class="wz-steps"><li class="on">Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li><li>Finish</li></ol>
+    <div class="wz-head"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:19px">Set up your restaurant</b><div class="muted">Five short steps, then your own dashboard opens</div></div></div>
+    <ol class="wz-steps"><li class="on">Account</li><li>Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li><li>Finish</li></ol>
     <div class="wz-body">
       <div class="wz-pane" data-step="0">
+        <h3>Welcome to Zynverix POS</h3>
+        <p class="muted" style="margin:0">Sign up or sign in to your Zynverix account. Your free trial and your license are kept on it, so you never have to copy keys.</p>
+        <button type="button" class="btn gbtn" id="wzConnect"><svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google or email</button>
+        <div id="wzConnState" class="wz-conn hidden"></div>
+        <button type="button" class="linkbtn small" id="wzOffline">No internet right now? Set up without an account (14-day trial)</button>
+      </div>
+      <div class="wz-pane hidden" data-step="1">
         <h3>Tell us about your restaurant</h3>
         <label>Restaurant name *<input name="restaurant_name" required placeholder="e.g. Lahori Grill"></label>
         <label>Address<input name="address" placeholder="Shown on receipts"></label>
         <label>Phone<input name="phone" inputmode="tel" placeholder="Shown on receipts and to online customers"></label>
         <label>Short code for menu items (2 to 5 letters)<input name="code_prefix" maxlength="5" placeholder="e.g. LG"></label>
       </div>
-      <div class="wz-pane hidden" data-step="1">
+      <div class="wz-pane hidden" data-step="2">
         <h3>Make it yours</h3>
         <div class="wz-brand">
           <div>
@@ -40,17 +47,17 @@
           <div class="wz-preview" id="wzPreview" aria-label="Preview of your dashboard"></div>
         </div>
       </div>
-      <div class="wz-pane hidden" data-step="2">
+      <div class="wz-pane hidden" data-step="3">
         <h3>Your owner login</h3>
         <label>Your name *<input name="owner_name" required placeholder="e.g. Ahmed Khan"></label>
         <label>Username *<input name="username" required autocomplete="username" placeholder="e.g. ahmed"></label>
         <label>Password * (at least 6)<input name="password" type="password" required autocomplete="new-password"></label>
         <label>Manager PIN for approvals (4 to 6 digits)<input name="pin" inputmode="numeric" maxlength="6" placeholder="Used to approve refunds and discounts"></label>
       </div>
-      <div class="wz-pane hidden" data-step="3">
+      <div class="wz-pane hidden" data-step="4">
         <h3>Almost done</h3>
         <div class="wz-summary" id="wzSummary"></div>
-        <label>License key from Zynverix (leave empty to start the 14-day free trial)<textarea name="license_key" rows="2" placeholder="ZYN1.…"></textarea></label>
+        <label id="wzKeyWrap">License key from Zynverix (leave empty to start the 14-day free trial)<textarea name="license_key" rows="2" placeholder="ZYN1.…"></textarea></label>
       </div>
     </div>
     <div class="err" id="setupErr"></div>
@@ -63,10 +70,17 @@
     <img src="zynverix.svg" alt="" class="login-logo" id="lgLogo">
     <div class="center"><b id="lgName">Zynverix POS</b><div class="muted">Restaurant management · sign in</div></div>
     <div id="lgLic" class="muted small center"></div>
-    <label>Username<input id="lgUser" autocomplete="username" required></label>
-    <label>Password<input id="lgPass" type="password" autocomplete="current-password" required></label>
-    <button class="btn primary block" type="submit">Log in</button>
+    <div id="lgStepRole"><div class="lg-q">Who's working?</div><div class="roles" id="lgRoles"></div></div>
+    <div id="lgStepUser" class="hidden"><div class="lg-q" id="lgRoleTitle"></div><div class="people" id="lgPeople"></div></div>
+    <div id="lgStepPass" class="hidden lg-pass">
+      <button type="button" class="lg-back" id="lgBack">← Back</button>
+      <div class="lg-me"><span class="lg-avatar" id="lgAvatar"></span><div><b id="lgMeName"></b><div class="muted small" id="lgMeRole"></div></div></div>
+      <label id="lgUserWrap" class="hidden">Username<input id="lgUser" autocomplete="username"></label>
+      <label>Password<input id="lgPass" type="password" autocomplete="current-password"></label>
+      <button class="btn primary block" type="submit">Log in</button>
+    </div>
     <div id="lgErr" class="err"></div>
+    <button type="button" class="linkbtn small center" id="lgManual">Sign in with username instead</button>
     <div class="muted small" id="lgHint"></div>
   </form>
 </section>

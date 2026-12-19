@@ -124,6 +124,7 @@ V.settings = guard(async () => {
       <label>Safepay public API key<input name="safepay_api_key" value="${esc(s.safepay_api_key || '')}"></label>
       <label>Safepay secret key ${s.safepay_secret_set ? '(saved, leave empty to keep)' : ''}<input name="safepay_secret" type="password"></label>
       <label>Contact email shown to buyers<input name="contact_email" type="email" value="${esc(s.contact_email || '')}"></label>
+      <label style="grid-column:1/-1">Google sign-in: OAuth client ID (from Google Cloud console; leave empty to hide the Google button)<input name="google_client_id" value="${esc(s.google_client_id || '')}" placeholder="1234567890-abc….apps.googleusercontent.com"></label>
       <label>WhatsApp number shown to buyers<input name="contact_whatsapp" value="${esc(s.contact_whatsapp || '')}" placeholder="+92 300 0000000"></label>
       <label style="grid-column:1/-1">How to pay (shown to buyers in bank transfer mode)<textarea name="manual_instructions" rows="6" placeholder="Bank: …&#10;Account title: …&#10;IBAN: …&#10;JazzCash / Easypaisa: 03xx-xxxxxxx (account name)">${esc(s.manual_instructions || '')}</textarea></label>
       <label style="grid-column:1/-1">Order alerts are sent to this form address (Formspree), which emails you<input name="notify_url" value="${esc(s.notify_url || '')}"></label>

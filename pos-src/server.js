@@ -122,6 +122,23 @@ app.post('/api/license/refresh', async (req, res) => {
     res.json(await refreshLicense());
   } catch (e) { res.status(e.status || 502).json({ error: e.status ? e.message : 'Could not reach the Zynverix portal: ' + e.message, code: e.code }); }
 });
+// first-run sign in: link this PC to the owner's Zynverix account (Google or email) and collect the license.
+// Only while the POS is not set up yet.
+const setupOpen = () => api.handle('GET', '/api/public/setup', {}, null, null).needs_setup;
+app.post('/api/public/connect/start', async (req, res) => {
+  if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
+  try {
+    const r = await fetch(`${PORTAL_URL}/api/connect/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: `${require('os').hostname()} (Zynverix POS)` }), signal: AbortSignal.timeout(10000) });
+    res.status(r.status).json(await r.json());
+  } catch { res.status(503).json({ error: 'No internet connection. You can continue without an account and connect it later.' }); }
+});
+app.get('/api/public/connect/poll', async (req, res) => {
+  if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
+  try {
+    const r = await fetch(`${PORTAL_URL}/api/connect/poll?code=${encodeURIComponent(String(req.query.code || ''))}`, { signal: AbortSignal.timeout(10000) });
+    res.status(r.status).json(await r.json());
+  } catch { res.status(503).json({ error: 'offline' }); }
+});
 app.use(express.static(path.join(__dirname, 'public')));
 // Simple protection for the public ordering endpoints (per IP)
 const hits = new Map();

@@ -17,7 +17,7 @@ textarea.key{font-family:ui-monospace,monospace;font-size:12px;height:84px;backg
 <header><div class="wrap"><img src="zynverix.svg" alt=""><b>Zynverix POS</b><span class="sp"></span><a class="btn ghost" href="/" style="color:#fff">Website</a><button class="btn ghost hidden" id="out" style="color:#fff">Log out</button></div></header>
 <main><div class="wrap">
   <div id="msg"></div>
-  <form class="card hidden" id="login" style="max-width:420px;display:flex;flex-direction:column;gap:12px"><h2>Customer login</h2>
+  <form class="card hidden" id="login" style="max-width:420px;display:flex;flex-direction:column;gap:12px"><h2>Customer login</h2><div id="gbtn"></div>
     <label>Email<input name="email" type="email" required autocomplete="email"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label>
     <button class="btn primary">Log in</button><div class="err" id="lErr"></div><p class="muted small">New here? <a href="/#pricing">Choose a plan</a>.</p></form>
   <div id="acct" class="hidden"></div>
@@ -42,7 +42,7 @@ async function load() {
   $('#acct').innerHTML = `<div class="card"><h2>${esc(d.customer.restaurant)}</h2><div class="muted">${esc(d.customer.name)} · ${esc(d.customer.email)}</div></div>
     ${d.licenses.map((l) => { const left = Math.ceil((Date.parse(l.expires_at) - now) / 864e5), st = l.status === 'revoked' ? ['bad', 'Cancelled'] : left < 0 ? ['bad', 'Expired'] : left <= 7 ? ['warn', `${left} days left`] : ['ok', 'Active'];
       return `<div class="card lic"><div><div class="row"><h3>${esc(l.restaurant)}</h3><span class="pill ${st[0]}">${st[1]}</span></div>
-        <div class="muted small">${esc(l.plan_name)} · ${l.cycle} · valid until ${l.expires_at.slice(0, 10)} · license ${esc(l.id)}</div>
+        <div class="muted small">${l.cycle === 'trial' ? 'Free trial · all features' : esc(l.plan_name) + ' · ' + l.cycle} · valid until ${l.expires_at.slice(0, 10)} · license ${esc(l.id)}</div>
         <label style="margin-top:10px">License key<textarea class="key" readonly>${esc(l.key)}</textarea></label>
         <div class="row" style="margin-top:8px"><button class="btn" data-copy="${esc(l.id)}">Copy key</button></div></div>
         <div style="display:flex;flex-direction:column;gap:8px;min-width:200px"><button class="btn primary" data-renew="${esc(l.id)}" data-plan="${l.plan}" data-cycle="${l.cycle}">Renew</button>
@@ -64,6 +64,11 @@ async function load() {
 }
 $('#login').onsubmit = async (e) => { e.preventDefault(); $('#lErr').textContent = '';
   try { const r = await api('/api/account/login', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target).entries())) }); ls.set('zyn_session', r.token); load(); } catch (err) { $('#lErr').textContent = err.message; } };
+fetch('/api/site').then((r) => r.json()).then((site) => { if (!site.google_client_id) return;
+  const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.onload = () => {
+    google.accounts.id.initialize({ client_id: site.google_client_id, callback: async (resp) => { try { const r = await api('/api/account/google', { method: 'POST', body: JSON.stringify({ credential: resp.credential }) }); ls.set('zyn_session', r.token); load(); } catch (err) { $('#lErr').textContent = err.message; } } });
+    google.accounts.id.renderButton(document.getElementById('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', shape: 'pill', width: 320 }); };
+  document.head.appendChild(sc); }).catch(() => {});
 $('#out').onclick = async () => { await api('/api/account/logout', { method: 'POST' }).catch(() => {}); ls.set('zyn_session', null); load(); };
 load();
 }

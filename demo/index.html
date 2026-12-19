@@ -383,6 +383,30 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 .brand{border-bottom-color:color-mix(in srgb,var(--side-ink,#fff) 18%,transparent)}
 .who b,.brand span{color:var(--side-ink,#fff)}
 
+/* "Who's working?" login */
+.login-card{width:min(460px,100%)}
+.lg-q{font-weight:800;font-size:17px;text-align:center;margin:4px 0 10px}
+.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px}
+.role,.person{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;border:1.5px solid var(--line);border-radius:14px;background:#fff;font:inherit;font-weight:700;color:var(--ink);cursor:pointer;transition:transform .12s,border-color .12s,box-shadow .12s}
+.role span{font-size:30px;line-height:1}
+.role:hover,.person:hover,.role:focus-visible,.person:focus-visible{border-color:var(--blue);box-shadow:0 6px 18px color-mix(in srgb,var(--blue) 22%,transparent);transform:translateY(-2px);outline:none}
+.people{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.lg-avatar{width:42px;height:42px;border-radius:50%;background:var(--blue);color:var(--on-blue,#fff);display:grid;place-items:center;font-weight:800;font-size:15px;flex:none}
+.lg-pass{display:flex;flex-direction:column;gap:12px}
+.lg-me{display:flex;gap:12px;align-items:center;background:var(--tint,#f4f2ff);border-radius:14px;padding:12px}
+.lg-back{align-self:flex-start;border:0;background:none;color:var(--blue);font:inherit;font-weight:700;cursor:pointer;padding:0}
+.linkbtn{border:0;background:none;color:var(--muted);font:inherit;text-decoration:underline;cursor:pointer;padding:4px;align-self:center}
+#lgStepRole,#lgStepUser{animation:lgIn .25s ease}
+.lg-pass{animation:lgIn .25s ease}
+@keyframes lgIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* sign in step of the setup wizard */
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;border:1.5px solid #dadce0;color:#1f1f1f;font-weight:700;min-height:52px;font-size:16px;border-radius:999px}
+.gbtn:hover{background:#f8f9fb}
+.wz-conn{background:var(--tint,#f4f2ff);border-radius:12px;padding:12px 14px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.login-logo{width:84px;height:84px;object-fit:contain;border-radius:18px}
+
 .demo-bar{position:fixed;right:12px;bottom:12px;z-index:30;background:#fff8d6;border:1px solid #f1dc78;color:#5a4500;
 padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 24px)}
 .demo-bar a{color:#4b2fe0;font-weight:700}
@@ -392,17 +416,24 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
 <!-- LOGIN -->
 <section id="setupView" class="login-wrap hidden">
   <form id="setupForm" class="login-card wizard" novalidate>
-    <div class="wz-head"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:19px">Set up your restaurant</b><div class="muted">Four short steps, then your own dashboard opens</div></div></div>
-    <ol class="wz-steps"><li class="on">Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li><li>Finish</li></ol>
+    <div class="wz-head"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:19px">Set up your restaurant</b><div class="muted">Five short steps, then your own dashboard opens</div></div></div>
+    <ol class="wz-steps"><li class="on">Account</li><li>Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li><li>Finish</li></ol>
     <div class="wz-body">
       <div class="wz-pane" data-step="0">
+        <h3>Welcome to Zynverix POS</h3>
+        <p class="muted" style="margin:0">Sign up or sign in to your Zynverix account. Your free trial and your license are kept on it, so you never have to copy keys.</p>
+        <button type="button" class="btn gbtn" id="wzConnect"><svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google or email</button>
+        <div id="wzConnState" class="wz-conn hidden"></div>
+        <button type="button" class="linkbtn small" id="wzOffline">No internet right now? Set up without an account (14-day trial)</button>
+      </div>
+      <div class="wz-pane hidden" data-step="1">
         <h3>Tell us about your restaurant</h3>
         <label>Restaurant name *<input name="restaurant_name" required placeholder="e.g. Lahori Grill"></label>
         <label>Address<input name="address" placeholder="Shown on receipts"></label>
         <label>Phone<input name="phone" inputmode="tel" placeholder="Shown on receipts and to online customers"></label>
         <label>Short code for menu items (2 to 5 letters)<input name="code_prefix" maxlength="5" placeholder="e.g. LG"></label>
       </div>
-      <div class="wz-pane hidden" data-step="1">
+      <div class="wz-pane hidden" data-step="2">
         <h3>Make it yours</h3>
         <div class="wz-brand">
           <div>
@@ -419,17 +450,17 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
           <div class="wz-preview" id="wzPreview" aria-label="Preview of your dashboard"></div>
         </div>
       </div>
-      <div class="wz-pane hidden" data-step="2">
+      <div class="wz-pane hidden" data-step="3">
         <h3>Your owner login</h3>
         <label>Your name *<input name="owner_name" required placeholder="e.g. Ahmed Khan"></label>
         <label>Username *<input name="username" required autocomplete="username" placeholder="e.g. ahmed"></label>
         <label>Password * (at least 6)<input name="password" type="password" required autocomplete="new-password"></label>
         <label>Manager PIN for approvals (4 to 6 digits)<input name="pin" inputmode="numeric" maxlength="6" placeholder="Used to approve refunds and discounts"></label>
       </div>
-      <div class="wz-pane hidden" data-step="3">
+      <div class="wz-pane hidden" data-step="4">
         <h3>Almost done</h3>
         <div class="wz-summary" id="wzSummary"></div>
-        <label>License key from Zynverix (leave empty to start the 14-day free trial)<textarea name="license_key" rows="2" placeholder="ZYN1.…"></textarea></label>
+        <label id="wzKeyWrap">License key from Zynverix (leave empty to start the 14-day free trial)<textarea name="license_key" rows="2" placeholder="ZYN1.…"></textarea></label>
       </div>
     </div>
     <div class="err" id="setupErr"></div>
@@ -442,10 +473,17 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
     <img src="zynverix.svg" alt="" class="login-logo" id="lgLogo">
     <div class="center"><b id="lgName">Zynverix POS</b><div class="muted">Restaurant management · sign in</div></div>
     <div id="lgLic" class="muted small center"></div>
-    <label>Username<input id="lgUser" autocomplete="username" required></label>
-    <label>Password<input id="lgPass" type="password" autocomplete="current-password" required></label>
-    <button class="btn primary block" type="submit">Log in</button>
+    <div id="lgStepRole"><div class="lg-q">Who's working?</div><div class="roles" id="lgRoles"></div></div>
+    <div id="lgStepUser" class="hidden"><div class="lg-q" id="lgRoleTitle"></div><div class="people" id="lgPeople"></div></div>
+    <div id="lgStepPass" class="hidden lg-pass">
+      <button type="button" class="lg-back" id="lgBack">← Back</button>
+      <div class="lg-me"><span class="lg-avatar" id="lgAvatar"></span><div><b id="lgMeName"></b><div class="muted small" id="lgMeRole"></div></div></div>
+      <label id="lgUserWrap" class="hidden">Username<input id="lgUser" autocomplete="username"></label>
+      <label>Password<input id="lgPass" type="password" autocomplete="current-password"></label>
+      <button class="btn primary block" type="submit">Log in</button>
+    </div>
     <div id="lgErr" class="err"></div>
+    <button type="button" class="linkbtn small center" id="lgManual">Sign in with username instead</button>
     <div class="muted small" id="lgHint">Demo logins (password <b>1234</b>): <b>manager</b> · <b>cashier</b> · <b>waiter</b> · <b>delivery</b> · <b>kitchen</b> · <b>store</b> · <b>rider</b> · owner: <b>admin / admin123</b><br>Manager PIN for approvals: <b>4321</b></div>
   </form>
 </section>
@@ -1202,7 +1240,7 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
       [/^\/api\/reports\/monthly\b/, 'monthly_report'], [/^\/api\/audit\b/, 'audit'], [/^\/api\/(kds|kots)\b/, 'kds'], [/^\/api\/board\b/, 'takeaway_delivery'],
       [/^\/api\/(rider|riders)\b/, 'riders'], [/^\/api\/tables\/qr\b/, 'qr_ordering'], [/^\/api\/live\b/, 'live_dashboard'], [/^\/api\/pra\b/, 'pra'],
     ];
-    const ALWAYS_OPEN = /^\/api\/(login|logout|me|license|public\/(setup|license|branding))/;
+    const ALWAYS_OPEN = /^\/api\/(login|logout|me|license|public\/(setup|license|branding|login-users))/;
 
     // ---------------------------------------------------------------- routes
     const routes = [];
@@ -1249,6 +1287,8 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
     });
 
     // --- auth
+    // the "Who's working?" login screen: names and roles only, never passwords
+    R('GET', '/api/public/login-users', null, () => S('SELECT username, full_name, role FROM users WHERE active=1 ORDER BY full_name').all());
     R('POST', '/api/login', null, ({ body }) => {
       const u = S('SELECT * FROM users WHERE username=?').get(String(body.username || '').trim().toLowerCase());
       if (!u || !u.active || !opts.verifyPassword(String(body.password || ''), u.password_hash)) fail('Wrong username or password', 401);
@@ -4769,10 +4809,38 @@ function logoutLocal() {
   state.token = null; state.user = null; store.del('pos_token'); clearInterval(state.onlineTimer);
   $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden');
 }
+// "Who's working?": pick your role, then your name, then type your password
+const ROLE_ICON = { admin: '👑', manager: '🧑‍💼', cashier: '💵', waiter: '🍽️', delivery: '🛵', kitchen: '👨‍🍳', warehouse: '📦', rider: '🏍️' };
+const ROLE_ORDER = ['cashier', 'waiter', 'kitchen', 'delivery', 'rider', 'warehouse', 'manager', 'admin'];
+const loginUI = (() => {
+  let users = [], chosen = null, manual = false;
+  const steps = (k) => { ['Role', 'User', 'Pass'].forEach((x) => $('#lgStep' + x).classList.toggle('hidden', x !== k)); $('#lgErr').textContent = ''; };
+  const initials = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const pass = (u) => { chosen = u; manual = !u; steps('Pass');
+    $('#lgUserWrap').classList.toggle('hidden', !manual); $('#lgAvatar').textContent = u ? initials(u.full_name) : '?';
+    $('#lgMeName').textContent = u ? u.full_name : 'Sign in'; $('#lgMeRole').textContent = u ? ROLE_LABEL[u.role] : 'with your username';
+    setTimeout(() => (manual ? $('#lgUser') : $('#lgPass')).focus(), 30); };
+  const pickRole = (role) => { const list = users.filter((u) => u.role === role);
+    if (list.length === 1) return pass(list[0]);
+    steps('User'); $('#lgRoleTitle').textContent = `${ROLE_LABEL[role]}: who are you?`;
+    $('#lgPeople').innerHTML = list.map((u) => `<button type="button" class="person" data-u="${esc(u.username)}"><span class="lg-avatar">${esc(initials(u.full_name))}</span>${esc(u.full_name)}</button>`).join('');
+    $$('#lgPeople [data-u]').forEach((b) => (b.onclick = () => pass(users.find((u) => u.username === b.dataset.u)))); };
+  const show = async () => {
+    try { users = await (await fetch('/api/public/login-users')).json(); } catch { users = []; }
+    if (!Array.isArray(users) || !users.length) return pass(null);
+    const roles = ROLE_ORDER.filter((r) => users.some((u) => u.role === r));
+    $('#lgRoles').innerHTML = roles.map((r) => `<button type="button" class="role" data-r="${r}"><span>${ROLE_ICON[r] || '👤'}</span>${esc(ROLE_LABEL[r])}</button>`).join('');
+    $$('#lgRoles [data-r]').forEach((b) => (b.onclick = () => pickRole(b.dataset.r)));
+    steps('Role');
+  };
+  $('#lgBack').onclick = () => show();
+  $('#lgManual').onclick = () => pass(null);
+  return { show, user: () => (manual ? $('#lgUser').value : chosen?.username || '') };
+})();
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault(); $('#lgErr').textContent = '';
   try {
-    const r = await api('POST', '/api/login', { username: $('#lgUser').value, password: $('#lgPass').value });
+    const r = await api('POST', '/api/login', { username: loginUI.user(), password: $('#lgPass').value });
     state.token = r.token; store.set('pos_token', r.token); $('#lgPass').value = ''; await boot();
   } catch (err) { $('#lgErr').textContent = err.message; }
 });
@@ -4896,6 +4964,7 @@ async function preLogin() {
     $('#lgName').textContent = b.restaurant_name || 'Zynverix POS';
     if (b.logo) $('#lgLogo').src = b.logo;
     $('#lgLic').textContent = b.license ? (b.license.status === 'trial' ? `Free trial · ${b.license.days_left} days left` : ['expired', 'revoked', 'none'].includes(b.license.status) ? 'Subscription ended: sign in as the owner to renew' : `${b.license.plan_name} plan`) : '';
+    await loginUI.show();
   } catch {}
 }
 // first-run wizard: restaurant, logo & colours, owner login, finish
@@ -4910,25 +4979,54 @@ const wizard = (() => {
     $$('[data-c]', f).forEach((i) => { i.value = theme[i.dataset.c]; });
   };
   const sync = () => { drawPresets(); preview(); applyTheme(theme); };
-  const need = { 0: ['restaurant_name'], 2: ['owner_name', 'username', 'password'] };
+  const need = { 1: ['restaurant_name'], 3: ['owner_name', 'username', 'password'] };
+  let conn = null, offline = false, pollT = null;
   const check = () => {
     for (const n of need[step] || []) if (!val(n)) { f.elements[n].focus(); throw new Error('Please fill in the fields marked *'); }
-    if (step === 2 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
-    if (step === 2 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
+    if (step === 0 && !conn && !offline) throw new Error('Sign in first, or choose to set up without an account');
+    if (step === 3 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
+    if (step === 3 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
   };
   const go = (n) => {
-    step = Math.max(0, Math.min(3, n)); $('#setupErr').textContent = '';
+    step = Math.max(0, Math.min(4, n)); $('#setupErr').textContent = '';
     panes.forEach((p, i) => p.classList.toggle('hidden', i !== step)); dots.forEach((d, i) => { d.classList.toggle('on', i === step); d.classList.toggle('done', i < step); });
-    $('#wzBack').classList.toggle('invisible', step === 0); $('#wzNext').classList.toggle('hidden', step === 3); $('#wzFinish').classList.toggle('hidden', step !== 3);
-    if (step === 1) sync();
-    if (step === 3) $('#wzSummary').innerHTML = `<div class="row"><img src="${esc(logo || 'zynverix.svg')}" alt="" style="width:52px;height:52px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#fff">
-      <div><b>${esc(val('restaurant_name'))}</b><div class="muted small">${esc(val('address'))}</div><div class="muted small">Owner: ${esc(val('owner_name'))} (${esc(val('username'))}) · ${esc((PRESETS.find((p) => p.id === preset) || { name: 'Custom colours' }).name)}</div></div></div>`;
-    const first = panes[step].querySelector('input'); if (first && step !== 1) setTimeout(() => first.focus(), 30);
+    $('#wzBack').classList.toggle('invisible', step === 0); $('#wzNext').classList.toggle('hidden', step === 4 || (step === 0 && !conn && !offline)); $('#wzFinish').classList.toggle('hidden', step !== 4);
+    if (step === 2) sync();
+    $('#wzKeyWrap').classList.toggle('hidden', !!conn);
+    if (step === 4) $('#wzSummary').innerHTML = `<div class="row"><img src="${esc(logo || 'zynverix.svg')}" alt="" style="width:52px;height:52px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#fff">
+      <div><b>${esc(val('restaurant_name'))}</b><div class="muted small">${esc(val('address'))}</div><div class="muted small">Owner: ${esc(val('owner_name'))} (${esc(val('username'))}) · ${esc((PRESETS.find((p) => p.id === preset) || { name: 'Custom colours' }).name)}</div>${conn ? `<div class="small" style="margin-top:4px">✓ ${esc(conn.plan)} · linked to ${esc(conn.email)} · until ${esc(String(conn.expires_at).slice(0, 10))}</div>` : ''}</div></div>`;
+    const first = panes[step].querySelector('input'); if (first && step !== 2) setTimeout(() => first.focus(), 30);
   };
+  // step 1: sign up / sign in on zynverix.com (Google or email); this PC waits and then collects the license
+  const connState = (html) => { const el = $('#wzConnState'); el.innerHTML = html; el.classList.remove('hidden'); };
+  const finishConnect = (d) => {
+    conn = d; clearInterval(pollT); f.elements.license_key.value = d.license_key || '';
+    if (!val('restaurant_name') && d.restaurant) f.elements.restaurant_name.value = d.restaurant;
+    if (!val('phone') && d.phone) f.elements.phone.value = d.phone;
+    if (!val('owner_name') && d.name) f.elements.owner_name.value = d.name;
+    if (!val('username') && d.email) f.elements.username.value = d.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 20);
+    connState(`<b>✓ Signed in as ${esc(d.email)}</b><div class="small muted">${esc(d.plan)} · valid until ${esc(String(d.expires_at).slice(0, 10))}</div>`);
+    $('#wzConnect').classList.add('hidden'); $('#wzOffline').classList.add('hidden'); setTimeout(() => go(1), 900);
+  };
+  $('#wzConnect').onclick = async () => {
+    $('#setupErr').textContent = '';
+    const tab = window.open('about:blank', '_blank');
+    try {
+      const r = await api('POST', '/api/public/connect/start');
+      if (tab) tab.location = r.url; else window.open(r.url, '_blank');
+      connState(`<span class="spin"></span> Waiting for you to sign in on the page that just opened… <a href="${esc(r.url)}" target="_blank" rel="noopener">Open it again</a>`);
+      clearInterval(pollT); const until = Date.now() + 15 * 60000;
+      pollT = setInterval(async () => {
+        if (Date.now() > until) { clearInterval(pollT); return connState('The sign-in link expired. Press the button again.'); }
+        try { const d = await api('GET', '/api/public/connect/poll?code=' + encodeURIComponent(r.code)); if (d.status === 'approved') finishConnect(d); } catch {}
+      }, 2500);
+    } catch (err) { if (tab) tab.close(); $('#setupErr').textContent = err.message; }
+  };
+  $('#wzOffline').onclick = () => { offline = true; clearInterval(pollT); go(1); };
   $('#wzNext').onclick = () => { try { check(); go(step + 1); } catch (e) { $('#setupErr').textContent = e.message; } };
   $('#wzBack').onclick = () => go(step - 1);
   dots.forEach((d, i) => (d.onclick = () => { if (i < step) go(i); }));
-  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && step < 3) { e.preventDefault(); $('#wzNext').click(); } });
+  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && step < 4) { e.preventDefault(); $('#wzNext').click(); } });
   f.elements.restaurant_name.addEventListener('input', preview);
   $('#wzLogoFile').onchange = async (e) => { const file = e.target.files[0]; if (!file) return;
     try { logo = await readLogo(file); $('#wzLogoImg').src = logo; const t = await logoColours(logo); if (t && preset === PRESETS[0].id) { theme = t; preset = 'logo'; } sync(); } catch (err) { $('#setupErr').textContent = err.message; } };
@@ -4938,7 +5036,7 @@ const wizard = (() => {
   f.addEventListener('submit', async (e) => {
     e.preventDefault(); $('#setupErr').textContent = '';
     const b = Object.fromEntries(new FormData(f).entries());
-    if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin;
+    if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin; if (conn) b.owner_email = conn.email;
     Object.assign(b, { logo: logo || undefined, theme_preset: preset, theme_primary: theme.primary, theme_sidebar: theme.sidebar, theme_highlight: theme.highlight, theme_accent: theme.accent });
     const btn = $('#wzFinish'); btn.disabled = true;
     try {

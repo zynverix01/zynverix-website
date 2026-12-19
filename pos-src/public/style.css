@@ -377,3 +377,27 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 .who{border-top-color:color-mix(in srgb,var(--side-ink,#fff) 18%,transparent)}
 .brand{border-bottom-color:color-mix(in srgb,var(--side-ink,#fff) 18%,transparent)}
 .who b,.brand span{color:var(--side-ink,#fff)}
+
+/* "Who's working?" login */
+.login-card{width:min(460px,100%)}
+.lg-q{font-weight:800;font-size:17px;text-align:center;margin:4px 0 10px}
+.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:10px}
+.role,.person{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;border:1.5px solid var(--line);border-radius:14px;background:#fff;font:inherit;font-weight:700;color:var(--ink);cursor:pointer;transition:transform .12s,border-color .12s,box-shadow .12s}
+.role span{font-size:30px;line-height:1}
+.role:hover,.person:hover,.role:focus-visible,.person:focus-visible{border-color:var(--blue);box-shadow:0 6px 18px color-mix(in srgb,var(--blue) 22%,transparent);transform:translateY(-2px);outline:none}
+.people{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.lg-avatar{width:42px;height:42px;border-radius:50%;background:var(--blue);color:var(--on-blue,#fff);display:grid;place-items:center;font-weight:800;font-size:15px;flex:none}
+.lg-pass{display:flex;flex-direction:column;gap:12px}
+.lg-me{display:flex;gap:12px;align-items:center;background:var(--tint,#f4f2ff);border-radius:14px;padding:12px}
+.lg-back{align-self:flex-start;border:0;background:none;color:var(--blue);font:inherit;font-weight:700;cursor:pointer;padding:0}
+.linkbtn{border:0;background:none;color:var(--muted);font:inherit;text-decoration:underline;cursor:pointer;padding:4px;align-self:center}
+#lgStepRole,#lgStepUser{animation:lgIn .25s ease}
+.lg-pass{animation:lgIn .25s ease}
+@keyframes lgIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* sign in step of the setup wizard */
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;border:1.5px solid #dadce0;color:#1f1f1f;font-weight:700;min-height:52px;font-size:16px;border-radius:999px}
+.gbtn:hover{background:#f8f9fb}
+.wz-conn{background:var(--tint,#f4f2ff);border-radius:12px;padding:12px 14px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.login-logo{width:84px;height:84px;object-fit:contain;border-radius:18px}
