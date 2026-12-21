@@ -623,20 +623,28 @@
     const TRIAL_DAYS = 14;
     const nowIso = () => new Date().toISOString();
     let licCache = { key: null, payload: null, error: null };
+    // every installation has its own id; a license key is tied to the PC that entered it first
+    const installId = () => {
+      let id = S(`SELECT value FROM settings WHERE key='install_id'`).get()?.value;
+      if (!id) { id = 'PC-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)); S('INSERT INTO settings(key,value) VALUES(?,?)').run('install_id', id); }
+      return id;
+    };
+    const verifyHere = (key) => { const p = opts.verifyLicense(key); if (p.device_id && p.device_id !== installId()) throw new Error('This license key belongs to another PC'); return p; };
     function licenseState() {
       const s = {}; S(`SELECT key, value FROM settings WHERE key IN ('license_key','trial_started','license_revoked','license_checked_at')`).all().forEach((r) => (s[r.key] = r.value));
       const day = 86400000, now = Date.now();
       if (s.license_key) {
         if (licCache.key !== s.license_key) {
           licCache = { key: s.license_key, payload: null, error: null };
-          try { licCache.payload = opts.verifyLicense(s.license_key); } catch (e) { licCache.error = e.message; }
+          try { licCache.payload = verifyHere(s.license_key); } catch (e) { licCache.error = e.message; }
         }
         const p = licCache.payload;
         if (p) {
-          const exp = Date.parse(p.expires_at), grace = (p.grace_days ?? 7) * day;
-          const status = s.license_revoked === '1' ? 'revoked' : now <= exp ? 'active' : now <= exp + grace ? 'grace' : 'expired';
-          return { status, plan: p.plan, plan_name: p.plan_name || p.plan, restaurant: p.restaurant, email: p.email, lid: p.lid, features: p.features || [], limits: p.limits || {},
-            expires_at: p.expires_at, days_left: Math.ceil((exp - now) / day), grace_until: new Date(exp + grace).toISOString(), checked_at: s.license_checked_at || null };
+          const exp = Date.parse(p.expires_at), grace = (p.grace_days ?? 7) * day, lifetime = p.kind === 'lifetime';
+          const status = s.license_revoked === '1' ? 'revoked' : lifetime || now <= exp ? 'active' : now <= exp + grace ? 'grace' : 'expired';
+          return { status, kind: p.kind || 'monthly', code: p.code || null, plan: p.plan, plan_name: p.plan_name || p.plan, restaurant: p.restaurant, email: p.email, lid: p.lid, features: p.features || [], limits: p.limits || {},
+            expires_at: lifetime ? null : p.expires_at, days_left: lifetime ? null : Math.ceil((exp - now) / day), grace_until: lifetime ? null : new Date(exp + grace).toISOString(),
+            checked_at: s.license_checked_at || null, renew_url: (opts.portalUrl || 'https://pos.zynverix.com') + '/account.html' };
         }
       }
       if (s.trial_started) {
@@ -653,7 +661,7 @@
       if (lim && current >= lim) fail(`Your plan allows ${lim} ${what}. Upgrade your Zynverix plan to add more.`, 402, 'PLAN_LIMIT');
     }
     function setLicense(key) {
-      const p = opts.verifyLicense(String(key).trim()); // throws if not genuine
+      const p = verifyHere(String(key).trim()); // throws if not genuine or made for another PC
       S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_key', String(key).trim());
       S(`DELETE FROM settings WHERE key='license_revoked'`).run();
       licCache = { key: null, payload: null, error: null };
@@ -703,7 +711,7 @@
         return { ok: true, license: licenseState() };
       });
     });
-    R('GET', '/api/public/branding', null, () => { const s = settings(); return { restaurant_name: s.restaurant_name, logo: s.logo || null, theme: themeOf(s), license: (({ status, plan_name, days_left }) => ({ status, plan_name, days_left }))(licenseState()) }; });
+    R('GET', '/api/public/branding', null, () => { const s = settings(); return { restaurant_name: s.restaurant_name, logo: s.logo || null, theme: themeOf(s), license: (({ status, kind, plan_name, days_left }) => ({ status, kind, plan_name, days_left }))(licenseState()) }; });
     R('GET', '/api/license', ALL, () => ({ ...licenseState(), portal_url: opts.portalUrl || 'https://pos.zynverix.com' }));
     R('POST', '/api/license', ADMIN, ({ me, body }) => {
       let p;
@@ -1622,7 +1630,7 @@
         .map((j) => { const k = kotView(j.kot_id); return { ...j, text: k ? kotText(k, !!j.copy_of) : '' }; }),
       mark: (id, status, error) => S(`UPDATE print_jobs SET status=?, attempts=attempts+1, error=?, updated_at=datetime('now','localtime') WHERE id=?`).run(status, error || null, id),
     };
-    return { handle, HttpError, printQueue, pra: { jobs: praJobs, result: praResult }, license: { state: licenseState, set: setLicense, revoked: (v) => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_revoked', v ? '1' : '0'), checked: () => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_checked_at', nowIso()) }, constants: { ROLES, ORDER_TYPES, PAY_METHODS, BOARD_STATUSES, EXPENSE_CATS } };
+    return { handle, HttpError, printQueue, pra: { jobs: praJobs, result: praResult }, license: { state: licenseState, set: setLicense, installId, revoked: (v) => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_revoked', v ? '1' : '0'), checked: () => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_checked_at', nowIso()) }, constants: { ROLES, ORDER_TYPES, PAY_METHODS, BOARD_STATUSES, EXPENSE_CATS } };
   }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { createApi };

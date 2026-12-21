@@ -90,10 +90,10 @@ footer{background:var(--night);color:#bdb6ee;padding:40px 0}footer a{color:#fff}
 </div></section>
 
 <section id="pricing" class="bands"><div class="wrap">
-  <h2>Simple plans in rupees</h2><p class="lead">Every plan starts with a 14-day free trial with all features. PRA e-IMS is included in every plan. Pay by card or wallet through Safepay.</p>
-  <div class="cycle" role="group" aria-label="Billing period"><button data-c="monthly" class="on">Monthly</button><button data-c="yearly">Yearly · 2 months free</button></div>
+  <h2>Simple plans in rupees</h2><p class="lead">Every plan starts with a 14-day free trial with all features. PRA e-IMS is included in every plan. Pay monthly, or pay once and keep it forever.</p>
+  <div class="cycle" role="group" aria-label="Billing period"><button data-c="monthly" class="on">Monthly</button><button data-c="lifetime">One-time · yours forever</button></div>
   <div class="plans" id="plans"></div>
-  <p class="muted small" style="margin-top:16px">Prices are per restaurant branch. One license runs one restaurant PC with as many tills, tablets and phones on its WiFi as your plan's logins allow.</p>
+  <p class="muted small" style="margin-top:16px">Prices are per restaurant branch. Each license key runs one restaurant PC (with as many tills, tablets and phones on its WiFi as your plan's logins allow). A monthly key runs for 30 days from the day you enter it; then you buy next month's key from your account. A one-time key never ends.</p>
 </div></section>
 
 <section id="faq"><div class="wrap faq">
@@ -139,8 +139,8 @@ $('#featGrid').innerHTML = FEATS.map(([i, t, d]) => `<div class="card"><div clas
 let plans = [], cycle = 'monthly', chosen = null, site = { sales_open: true, contact: 'info@zynverix.com' };
 const draw = () => {
   $('#plans').innerHTML = plans.map((p) => `<div class="card plan ${p.code === 'growth' ? 'hot' : ''}"><h3 style="font-size:24px">${esc(p.name)}</h3><div class="muted">${esc(p.tagline || '')}</div>
-    <div class="price">${money(cycle === 'yearly' ? p.yearly_price : p.monthly_price)} <small>/ ${cycle === 'yearly' ? 'year' : 'month'}</small></div>
-    ${cycle === 'yearly' ? `<div class="small muted">${money(Math.round(p.yearly_price / 12))} a month, billed yearly</div>` : ''}
+    <div class="price">${money(cycle === 'lifetime' ? p.lifetime_price : p.monthly_price)} <small>${cycle === 'lifetime' ? 'once' : '/ month'}</small></div>
+    ${cycle === 'lifetime' ? `<div class="small muted">Pay once, no monthly fee. Same as ${Math.round(p.lifetime_price / p.monthly_price)} months.</div>` : '<div class="small muted">New key every 30 days</div>'}
     <ul class="ticks">${p.highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>
     ${site.sales_open ? `<button class="btn ${p.code === 'growth' ? 'primary' : ''}" data-p="${p.code}">Choose ${esc(p.name)}</button>`
       : `<a class="btn ${p.code === 'growth' ? 'primary' : ''}" href="/get">Start 14-day free trial</a>`}</div>`).join('')
@@ -149,7 +149,7 @@ const draw = () => {
 };
 Promise.all([fetch('/api/plans').then((r) => r.json()), fetch('/api/site').then((r) => r.json()).catch(() => site)]).then(([d, s]) => { plans = d; site = s; draw(); });
 document.querySelectorAll('.cycle button').forEach((b) => (b.onclick = () => { cycle = b.dataset.c; document.querySelectorAll('.cycle button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
-function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get ${chosen.name}`; $('#sPlan').textContent = site.mode === 'manual' ? `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · you'll see how to pay on the next screen; your license key is ready once we confirm your payment` : `${money(cycle === 'yearly' ? chosen.yearly_price : chosen.monthly_price)} per ${cycle === 'yearly' ? 'year' : 'month'} · your license is ready right after payment`;
+function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get ${chosen.name}`; $('#sPlan').textContent = site.mode === 'manual' ? `${cycle === 'lifetime' ? money(chosen.lifetime_price) + ' once (lifetime)' : money(chosen.monthly_price) + ' for 30 days'} · you'll see how to pay on the next screen; your license key is ready once we confirm your payment` : `${cycle === 'lifetime' ? money(chosen.lifetime_price) + ' once (lifetime)' : money(chosen.monthly_price) + ' for 30 days'} · your license is ready right after payment`;
   $('#signup').classList.remove('hidden'); $('#signForm').name.focus(); }
 $('#sClose').onclick = () => $('#signup').classList.add('hidden');
 $('#signForm').onsubmit = async (e) => {

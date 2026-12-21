@@ -12,6 +12,11 @@ textarea.key{font-family:ui-monospace,monospace;font-size:12px;height:84px;backg
 .banner{padding:14px 18px;border-radius:14px;font-weight:700}.banner.ok{background:#dff7ec;color:#137a45}.banner.bad{background:#fde2e2;color:#b62a2a}
 .steps{margin:0;padding-left:20px}.steps li{margin:4px 0}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.buyrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.buyrow select{width:auto;min-width:140px}
+.seg{display:inline-flex;background:#f1effc;border-radius:10px;padding:3px}.seg button{border:0;background:none;padding:8px 14px;border-radius:8px;font:inherit;font-weight:700;color:#6b6790;cursor:pointer}.seg button.on{background:#fff;color:#17123a;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.code{font:800 22px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.06em;background:#f6f4ff;border:1.5px dashed #c9c0ff;border-radius:12px;padding:12px 14px;margin-top:10px;display:inline-block}
+.meter{height:6px;background:#eceaf6;border-radius:99px;margin-top:10px;overflow:hidden}.meter span{display:block;height:100%;background:#2ee6a6}
+.pill.info{background:#e8f0ff;color:#2849a8}
 </style></head>
 <body>
 <header><div class="wrap"><img src="zynverix.svg" alt=""><b>Zynverix POS</b><span class="sp"></span><a class="btn ghost" href="/" style="color:#fff">Website</a><button class="btn ghost hidden" id="out" style="color:#fff">Log out</button></div></header>
@@ -30,37 +35,53 @@ const money = (n) => 'Rs ' + Number(n).toLocaleString('en-PK');
 const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
 const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2600); };
 const pay = new URLSearchParams(location.search).get('payment');
-if (pay) $('#msg').innerHTML = pay === 'paid' ? '<div class="banner ok">Payment received. Your license key is below; it is also kept here in your account.</div>'
+if (pay) $('#msg').innerHTML = pay === 'paid' ? '<div class="banner ok">Payment received. Your new license key is below. Enter it in Zynverix POS under Settings → License.</div>'
   : `<div class="banner bad">${pay === 'cancelled' ? 'Payment was cancelled.' : pay === 'failed' ? 'The payment did not go through. Nothing was charged.' : 'We could not confirm that payment yet. If money was taken, it will show here within a few minutes.'}</div>`;
 async function api(url, opt = {}) { const r = await fetch(url, { ...opt, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (ls.get('zyn_session') || '') } }); const d = await r.json(); if (!r.ok) { const e = new Error(d.error); e.status = r.status; throw e; } return d; }
+let plans = [];
 async function load() {
   let d;
+  if (!plans.length) plans = await fetch('/api/plans').then((r) => r.json()).catch(() => []);
   try { d = await api('/api/account'); } catch (e) { $('#login').classList.remove('hidden'); $('#acct').classList.add('hidden'); $('#out').classList.add('hidden'); return; }
   $('#login').classList.add('hidden'); $('#out').classList.remove('hidden');
   const now = Date.now();
   $('#acct').classList.remove('hidden');
   $('#acct').innerHTML = `<div class="card"><h2>${esc(d.customer.restaurant)}</h2><div class="muted">${esc(d.customer.name)} · ${esc(d.customer.email)}</div></div>
-    ${d.licenses.map((l) => { const left = Math.ceil((Date.parse(l.expires_at) - now) / 864e5), st = l.status === 'revoked' ? ['bad', 'Cancelled'] : left < 0 ? ['bad', 'Expired'] : left <= 7 ? ['warn', `${left} days left`] : ['ok', 'Active'];
-      return `<div class="card lic"><div><div class="row"><h3>${esc(l.restaurant)}</h3><span class="pill ${st[0]}">${st[1]}</span></div>
-        <div class="muted small">${l.cycle === 'trial' ? 'Free trial · all features' : esc(l.plan_name) + ' · ' + l.cycle} · valid until ${l.expires_at.slice(0, 10)} · license ${esc(l.id)}</div>
-        <label style="margin-top:10px">License key<textarea class="key" readonly>${esc(l.key)}</textarea></label>
-        <div class="row" style="margin-top:8px"><button class="btn" data-copy="${esc(l.id)}">Copy key</button></div></div>
-        <div style="display:flex;flex-direction:column;gap:8px;min-width:200px"><button class="btn primary" data-renew="${esc(l.id)}" data-plan="${l.plan}" data-cycle="${l.cycle}">Renew</button>
-          <select data-up="${esc(l.id)}"><option value="">Change plan…</option><option value="starter">Starter</option><option value="growth">Growth</option><option value="pro">Pro</option></select></div></div>`; }).join('')
-      || '<div class="card">No license yet. <a href="/#pricing">Choose a plan</a>.</div>'}
+    <div class="card buy"><h3>Buy a license key</h3><p class="muted small">Each key works on one restaurant PC. <b>Monthly</b>: 30 days from the day you enter it; buy a new key each month. <b>One-time</b>: pay once, it never ends.</p>
+      <div class="buyrow"><select id="bPlan">${plans.map((p) => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select>
+      <div class="seg"><button type="button" class="on" data-k="monthly">Monthly</button><button type="button" data-k="lifetime">One-time</button></div>
+      <b id="bPrice"></b><button class="btn primary" id="bGo">Buy key</button></div></div>
+    <h2 style="margin:6px 0 0">My license keys</h2>
+    ${d.licenses.map((l) => {
+      const kind = l.kind || l.cycle, left = Math.ceil((Date.parse(l.expires_at) - now) / 864e5), used = !!l.activated_at;
+      const st = l.status === 'revoked' ? ['bad', 'Cancelled'] : !used ? ['info', 'Not used yet'] : kind === 'lifetime' ? ['ok', 'Lifetime'] : left < 0 ? ['bad', 'Expired'] : left <= 5 ? ['warn', `${left} day${left === 1 ? '' : 's'} left`] : ['ok', `${left} days left`];
+      const what = kind === 'trial' ? 'Free trial · all features' : `${esc(l.plan_name)} · ${kind === 'lifetime' ? 'one-time (lifetime)' : kind === 'yearly' ? 'yearly' : 'monthly'}`;
+      const when = !used ? (kind === 'lifetime' ? 'Never ends once entered' : `${l.duration_days || 30} days start when you enter it`) : kind === 'lifetime' ? `In use since ${l.activated_at.slice(0, 10)}` : `In use since ${l.activated_at.slice(0, 10)} · ends ${l.expires_at.slice(0, 10)}`;
+      const bar = used && kind !== 'lifetime' && l.duration_days ? Math.max(0, Math.min(100, Math.round((left / l.duration_days) * 100))) : null;
+      return `<div class="card lic"><div style="flex:1"><div class="row"><h3>${what}</h3><span class="pill ${st[0]}">${st[1]}</span></div>
+        <div class="muted small">${esc(l.restaurant || '')}${l.device_name ? ' · on ' + esc(l.device_name) : ''} · ${when}</div>
+        ${bar !== null ? `<div class="meter"><span style="width:${bar}%"></span></div>` : ''}
+        ${l.code ? `<div class="code">${esc(l.code)}</div>` : `<label style="margin-top:10px">License key<textarea class="key" readonly>${esc(l.key)}</textarea></label>`}
+        <div class="row" style="margin-top:8px"><button class="btn" data-copy="${esc(l.code || l.key)}">Copy key</button>
+          ${used && kind !== 'lifetime' && left <= 7 ? `<button class="btn primary" data-next="${esc(l.plan)}">Buy next month's key</button>` : ''}</div>
+        ${!used ? '<p class="small muted" style="margin:8px 0 0">Enter it in Zynverix POS: <b>Settings → License → Enter key</b>, or in the setup screen.</p>' : ''}</div></div>`; }).join('')
+      || '<div class="card">No license keys yet. Buy one above, or start the free trial from Zynverix POS.</div>'}
     ${d.payments.filter((p) => p.status === 'pending' && p.gateway === 'manual').map((p) => `<div class="card" style="background:#fff8e1"><b>Waiting for your payment of ${money(p.amount)}</b> (reference ZP-${p.id}).
       <a href="/pay/manual.html?pid=${p.id}&t=${encodeURIComponent(p.token || '')}">See how to pay</a>. Your license key appears here as soon as we confirm it.</div>`).join('')}
     <div class="card"><h3>Install Zynverix POS</h3><ol class="steps"><li>On the restaurant's Windows PC, <a href="/get">download the installer</a> and run it.</li>
-      <li>Open <b>Zynverix POS</b> from the desktop.</li><li>Follow the setup screen and paste your license key (or go to Settings &amp; license if it's already set up).</li>
+      <li>Open <b>Zynverix POS</b> from the desktop.</li><li>Sign in with this account in the setup screen (your key is picked up by itself), or type your key in <b>Settings → License</b>.</li>
       <li>Other tills, tablets and phones open the address shown on the screen, over the same WiFi.</li></ol></div>
     <div class="card"><h3>Payments</h3><div class="scroll"><table><thead><tr><th>#</th><th>Date</th><th>Plan</th><th>Amount</th><th>Method</th><th>Status</th></tr></thead><tbody>
       ${d.payments.map((p) => `<tr><td>${p.id}</td><td>${(p.paid_at || p.created_at).slice(0, 10)}</td><td>${esc(p.plan)} · ${p.cycle}</td><td>${money(p.amount)}</td><td>${esc(p.gateway)}</td>
         <td><span class="pill ${p.status === 'paid' ? 'ok' : p.status === 'failed' ? 'bad' : 'warn'}">${p.status}</span></td></tr>`).join('') || '<tr><td colspan="6">None yet</td></tr>'}</tbody></table></div></div>`;
-  document.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => { const t = b.closest('.lic').querySelector('textarea'); t.select(); navigator.clipboard.writeText(t.value).then(() => toast('Key copied'), () => toast('Select the key and copy it')); }));
-  const renew = async (lid, plan, cycle) => { const pw = prompt('Confirm your account password to continue to payment'); if (!pw) return;
-    try { const r = await api('/api/checkout', { method: 'POST', body: JSON.stringify({ email: d.customer.email, password: pw, license_id: lid, plan, cycle }) }); location.href = r.redirect; } catch (e) { toast(e.message); } };
-  document.querySelectorAll('[data-renew]').forEach((b) => (b.onclick = () => renew(b.dataset.renew, b.dataset.plan, b.dataset.cycle)));
-  document.querySelectorAll('[data-up]').forEach((s) => (s.onchange = () => s.value && renew(s.dataset.up, s.value, 'monthly')));
+  document.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Key copied'), () => prompt('Copy your key', b.dataset.copy))));
+  let kind = 'monthly';
+  const price = () => { const p = plans.find((x) => x.code === $('#bPlan').value); $('#bPrice').textContent = p ? `${money(kind === 'lifetime' ? p.lifetime_price : p.monthly_price)}${kind === 'lifetime' ? ' once' : ' / month'}` : ''; };
+  document.querySelectorAll('.seg button').forEach((b) => (b.onclick = () => { kind = b.dataset.k; document.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b)); price(); }));
+  $('#bPlan').onchange = price; price();
+  const buy = async (plan, cycle) => { try { const r = await api('/api/checkout', { method: 'POST', body: JSON.stringify({ plan, cycle }) }); location.href = r.redirect; } catch (e) { toast(e.message); } };
+  $('#bGo').onclick = () => buy($('#bPlan').value, kind);
+  document.querySelectorAll('[data-next]').forEach((b) => (b.onclick = () => buy(b.dataset.next, 'monthly')));
 }
 $('#login').onsubmit = async (e) => { e.preventDefault(); $('#lErr').textContent = '';
   try { const r = await api('/api/account/login', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(e.target).entries())) }); ls.set('zyn_session', r.token); load(); } catch (err) { $('#lErr').textContent = err.message; } };

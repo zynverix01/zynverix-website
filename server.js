@@ -54,6 +54,36 @@ const notify = (subject, fields) => { const url = getSet('notify_url'); if (!url
   fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ _subject: subject, ...fields }) }).catch(() => {}); };
 const log = (who, action, ref, details) => Q('INSERT INTO events(who, action, ref, details) VALUES (?,?,?,?)').run(who || null, action, ref || null, details ? JSON.stringify(details) : null);
 
+// ---------- license keys: monthly (30 days from the day it is entered) or one-time (lifetime). Each key works on one PC.
+for (const sql of ["ALTER TABLE licenses ADD COLUMN kind TEXT", "ALTER TABLE licenses ADD COLUMN code TEXT", "ALTER TABLE licenses ADD COLUMN duration_days INTEGER",
+  "ALTER TABLE licenses ADD COLUMN activated_at TEXT", "ALTER TABLE licenses ADD COLUMN device_id TEXT", "ALTER TABLE licenses ADD COLUMN device_name TEXT",
+  "ALTER TABLE plans ADD COLUMN lifetime_price INTEGER", "ALTER TABLE connect_codes ADD COLUMN device_id TEXT"]) { try { db.exec(sql); } catch { /* already there */ } }
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_lic_code ON licenses(code)');
+// older licenses (before keys) count as already activated, valid until their date
+Q(`UPDATE licenses SET kind=cycle, activated_at=created_at WHERE kind IS NULL`).run();
+const LIFETIME_END = '2126-01-01T00:00:00.000Z';
+const KEY_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newCode = () => { for (;;) { const b = crypto.randomBytes(12); const c = 'ZYN-' + [0, 1, 2].map((g) => Array.from(b.subarray(g * 4, g * 4 + 4), (x) => KEY_CHARS[x % 32]).join('')).join('-');
+  if (!Q('SELECT 1 FROM licenses WHERE code=?').get(c)) return c; } };
+const normCode = (c) => { const x = str(c).toUpperCase().replace(/[^A-Z0-9]/g, ''); return x.length === 15 && x.startsWith('ZYN') ? `ZYN-${x.slice(3, 7)}-${x.slice(7, 11)}-${x.slice(11, 15)}` : null; };
+const DURATION = { monthly: 30, yearly: 365, trial: 14, lifetime: null };
+// a new, not yet activated key
+function createKey(customerId, restaurant, plan, kind, note) {
+  const lid = 'LIC-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  Q(`INSERT INTO licenses(id, customer_id, restaurant, plan, cycle, kind, code, duration_days, expires_at, key, note) VALUES (?,?,?,?,?,?,?,?, '', '', ?)`)
+    .run(lid, customerId, restaurant || '', plan, kind, kind, newCode(), DURATION[kind] ?? null, note || null);
+  return lid;
+}
+// binds a key to a PC: the time starts now (monthly 30 days, lifetime forever). A key already on another PC is refused.
+function activateKey(l, deviceId, deviceName) {
+  if (l.status === 'revoked') throw new E('This license key was cancelled. Contact Zynverix.', 403);
+  if (l.device_id && l.device_id !== deviceId) throw new E('This key is already in use on another PC. Each key works on one PC. Buy a new key, or ask Zynverix to move it.', 409);
+  if (!l.activated_at) {
+    const exp = l.kind === 'lifetime' ? LIFETIME_END : new Date(Date.now() + (l.duration_days || 30) * 864e5).toISOString();
+    Q(`UPDATE licenses SET activated_at=datetime('now'), device_id=?, device_name=?, expires_at=? WHERE id=?`).run(deviceId, deviceName || '', exp, l.id);
+  } else if (!l.device_id) Q('UPDATE licenses SET device_id=?, device_name=? WHERE id=?').run(deviceId, deviceName || '', l.id); // moved to a new PC by Zynverix
+  return signLicense(l.id);
+}
 // ---------- seed plans and the first admin
 const ALL = ['pos', 'kds', 'takeaway_delivery', 'qr_ordering', 'online_ordering', 'tracking', 'riders', 'live_dashboard', 'inventory', 'staff', 'expenses', 'cash', 'monthly_report', 'audit', 'pra'];
 if (!Q('SELECT COUNT(*) c FROM plans').get().c) {
@@ -67,6 +97,8 @@ if (!Q('SELECT COUNT(*) c FROM plans').get().c) {
   ins.run('pro', 'Pro', 'For large restaurants with their own delivery riders', 9000, 90000, JSON.stringify(ALL), JSON.stringify({}),
     JSON.stringify(['Everything in Growth', 'Rider app with live GPS tracking', 'Unlimited staff, tables, kitchens & stores', 'Priority support & onboarding']), 3);
 }
+for (const [code, price] of [['starter', 45000], ['growth', 99000], ['pro', 160000]]) Q('UPDATE plans SET lifetime_price=? WHERE code=? AND lifetime_price IS NULL').run(price, code);
+Q('UPDATE plans SET lifetime_price=monthly_price*18 WHERE lifetime_price IS NULL').run();
 if (!Q('SELECT COUNT(*) c FROM admins').get().c) {
   const email = process.env.ZYN_ADMIN_EMAIL || 'admin@zynverix.com';
   const pw = process.env.ZYN_ADMIN_PASSWORD || crypto.randomBytes(6).toString('base64url');
@@ -91,8 +123,11 @@ const addMonths = (iso, m) => { const d = new Date(iso); d.setUTCMonth(d.getUTCM
 function signLicense(lid) {
   const l = Q('SELECT l.*, c.email FROM licenses l JOIN customers c ON c.id=l.customer_id WHERE l.id=?').get(lid);
   const p = planRow(l.plan);
-  const key = license.sign({ v: 1, lid: l.id, restaurant: l.restaurant, email: l.email, plan: p.code, plan_name: p.name, features: p.features, limits: p.limits,
-    issued_at: new Date().toISOString(), expires_at: l.expires_at, grace_days: l.cycle === 'trial' ? 0 : 7, ...(l.cycle === 'trial' ? { plan_name: 'Free trial', trial: true } : {}) }, PRIVATE_KEY);
+  if (!l.activated_at) return ''; // a key is signed when it is entered on a PC
+  const kind = l.kind || l.cycle, grace = kind === 'monthly' || kind === 'yearly' ? Number(getSet('grace_days') ?? 3) : 0;
+  const key = license.sign({ v: 2, lid: l.id, code: l.code || null, kind, device_id: l.device_id || null, restaurant: l.restaurant, email: l.email, plan: p.code,
+    plan_name: kind === 'trial' ? 'Free trial' : p.name, features: p.features, limits: p.limits, issued_at: new Date().toISOString(),
+    expires_at: kind === 'lifetime' ? LIFETIME_END : l.expires_at, grace_days: grace, ...(kind === 'trial' ? { trial: true } : {}) }, PRIVATE_KEY);
   Q(`UPDATE licenses SET key=?, updated_at=datetime('now') WHERE id=?`).run(key, lid);
   return key;
 }
@@ -101,22 +136,13 @@ function markPaid(pid, note) {
   const p = Q('SELECT * FROM payments WHERE id=?').get(pid);
   if (!p) throw new E('Payment not found', 404);
   if (p.status === 'paid') return p.license_id;
-  const months = p.cycle === 'yearly' ? 12 : 1;
   const c = Q('SELECT * FROM customers WHERE id=?').get(p.customer_id);
-  let lid = p.license_id;
+  let lid;
   db.exec('BEGIN');
   try {
-    if (lid) {
-      const l = Q('SELECT * FROM licenses WHERE id=?').get(lid);
-      const base = Date.parse(l.expires_at) > Date.now() ? l.expires_at : new Date().toISOString();
-      Q(`UPDATE licenses SET plan=?, cycle=?, status='active', expires_at=? WHERE id=?`).run(p.plan, p.cycle, addMonths(base, months), lid);
-    } else {
-      lid = 'LIC-' + crypto.randomBytes(4).toString('hex').toUpperCase();
-      Q(`INSERT INTO licenses(id, customer_id, restaurant, plan, cycle, expires_at, key) VALUES (?,?,?,?,?,?, '')`).run(lid, c.id, c.restaurant, p.plan, p.cycle, addMonths(new Date().toISOString(), months));
-      Q('UPDATE payments SET license_id=? WHERE id=?').run(lid, p.id);
-    }
-    signLicense(lid);
-    Q(`UPDATE payments SET status='paid', paid_at=datetime('now'), note=COALESCE(?, note) WHERE id=?`).run(note || null, p.id);
+    // each payment gives a new key: monthly keys run 30 days from the day they are entered, one-time keys never end
+    lid = createKey(c.id, c.restaurant, p.plan, p.cycle === 'lifetime' ? 'lifetime' : p.cycle === 'yearly' ? 'yearly' : 'monthly', `Payment ZP-${p.id}`);
+    Q(`UPDATE payments SET status='paid', paid_at=datetime('now'), license_id=?, note=COALESCE(?, note) WHERE id=?`).run(lid, note || null, p.id);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   log(c.email, 'payment_paid', lid, { payment: p.id, amount: p.amount, plan: p.plan, cycle: p.cycle });
@@ -172,7 +198,7 @@ app.post('/api/checkout', limit(10), wrap(async (req) => {
   if (getSet('gateway') === 'off') throw new E('Online buying opens soon. Download the free 14-day trial, or contact us to buy.', 403);
   const b = req.body || {};
   const plan = planRow(b.plan); if (!plan.active) throw new E('That plan is not available');
-  const cycle = b.cycle === 'yearly' ? 'yearly' : 'monthly';
+  const cycle = b.cycle === 'lifetime' ? 'lifetime' : b.cycle === 'yearly' ? 'yearly' : 'monthly';
   const email = str(b.email).toLowerCase();
   if (!customerOf(req) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new E('Enter a valid email');
   const me = customerOf(req);
@@ -185,11 +211,9 @@ app.post('/api/checkout', limit(10), wrap(async (req) => {
       .run(str(b.name), email, str(b.phone), str(b.restaurant), str(b.city), hash(b.password)).lastInsertRowid));
     log(email, 'signed_up', null, { restaurant: c.restaurant });
   }
-  let lid = null;
-  if (b.license_id) { const l = Q('SELECT * FROM licenses WHERE id=? AND customer_id=?').get(str(b.license_id), c.id); if (!l) throw new E('License not found on your account'); lid = l.id; }
-  else { const t = Q(`SELECT id FROM licenses WHERE customer_id=? AND cycle='trial' AND status!='revoked' ORDER BY created_at DESC`).get(c.id); if (t) lid = t.id; }
+  const lid = null; // the key is created when the payment is confirmed
   if (!str(c.restaurant) && str(b.restaurant)) { Q('UPDATE customers SET restaurant=? WHERE id=?').run(str(b.restaurant), c.id); c.restaurant = str(b.restaurant); }
-  const amount = cycle === 'yearly' ? plan.yearly_price : plan.monthly_price;
+  const amount = cycle === 'lifetime' ? plan.lifetime_price : cycle === 'yearly' ? plan.yearly_price : plan.monthly_price;
   const gateway = getSet('gateway');
   const pid = Number(Q('INSERT INTO payments(customer_id, license_id, plan, cycle, amount, gateway, token) VALUES (?,?,?,?,?,?,?)').run(c.id, lid, plan.code, cycle, amount, gateway, tok()).lastInsertRowid);
   const p = Q('SELECT * FROM payments WHERE id=?').get(pid);
@@ -225,10 +249,23 @@ app.post('/api/webhooks/safepay', wrap(async (req) => {
   return { ok: true };
 }));
 // the POS asks this (when online) for its latest key: renewals, upgrades and cancellations arrive by themselves
+// the POS sends the key the owner typed (ZYN-XXXX-XXXX-XXXX) and its own PC id; it gets back the signed license
+app.post('/api/licenses/activate', limit(20), wrap((req) => {
+  const code = normCode(req.body?.code); if (!code) throw new E('That does not look like a Zynverix key. It looks like ZYN-ABCD-EFGH-JKLM.');
+  const deviceId = str(req.body?.device_id); if (!deviceId) throw new E('Update Zynverix POS to activate keys');
+  const l = Q('SELECT * FROM licenses WHERE code=?').get(code); if (!l) throw new E('This key does not exist. Check it and try again.', 404);
+  const first = !l.activated_at;
+  const key = activateKey(l, deviceId, str(req.body?.device_name).slice(0, 80));
+  if (first) { const c = Q('SELECT email FROM customers WHERE id=?').get(l.customer_id); log(c.email, 'key_activated', l.id, { code, device: req.body?.device_name }); }
+  const n = Q('SELECT * FROM licenses WHERE id=?').get(l.id);
+  return { key, kind: n.kind, expires_at: n.kind === 'lifetime' ? null : n.expires_at, plan: planRow(n.plan).name };
+}));
 app.post('/api/licenses/check', limit(30), wrap((req) => {
   const l = Q('SELECT * FROM licenses WHERE id=?').get(str(req.body.lid));
   if (!l) throw new E('Unknown license', 404);
-  return { revoked: l.status === 'revoked', key: l.status === 'revoked' ? null : l.key, expires_at: l.expires_at, plan: l.plan };
+  const dev = str(req.body.device_id);
+  if (dev && l.device_id && l.device_id !== dev) return { revoked: true, moved: true, key: null }; // the key was moved to another PC
+  return { revoked: l.status === 'revoked', key: l.status === 'revoked' ? null : l.key, expires_at: l.expires_at, kind: l.kind, plan: l.plan };
 }));
 // the POS download: a prebuilt zip if one was uploaded, otherwise built from pos-src/ with this portal's public key
 let posZip = null;
@@ -271,7 +308,8 @@ app.post('/api/account/google', limit(20), wrap(async (req) => {
 // the POS collects the license (a free 14-day trial when the account has none)
 app.post('/api/connect/start', limit(20), wrap((req) => {
   const code = crypto.randomBytes(6).toString('base64url').replace(/[-_]/g, 'x').slice(0, 8).toUpperCase();
-  Q('INSERT INTO connect_codes(code, device) VALUES (?,?)').run(code, str(req.body?.device).slice(0, 80) || 'Restaurant PC');
+  if (!str(req.body?.device_id)) throw new E('Update Zynverix POS to connect it');
+  Q('INSERT INTO connect_codes(code, device, device_id) VALUES (?,?,?)').run(code, str(req.body?.device).slice(0, 80) || 'Restaurant PC', str(req.body.device_id).slice(0, 80));
   const base = (getSet('site_url') || '').replace(/\/$/, '');
   return { code, url: `${base}/connect.html?code=${code}`, expires_in: 900 };
 }));
@@ -282,7 +320,7 @@ app.get('/api/connect/poll', limit(120), wrap((req) => {
   if (r.status !== 'approved') return { status: r.status };
   const l = Q('SELECT * FROM licenses WHERE id=?').get(r.license_id), c = Q('SELECT * FROM customers WHERE id=?').get(r.customer_id);
   Q(`UPDATE connect_codes SET status='used' WHERE code=?`).run(r.code);
-  return { status: 'approved', license_key: l.key, license_id: l.id, plan: l.cycle === 'trial' ? 'Free trial' : l.plan, expires_at: l.expires_at, name: c.name, email: c.email, phone: c.phone || '', restaurant: l.restaurant || c.restaurant };
+  return { status: 'approved', license_key: l.key, license_id: l.id, code: l.code, kind: l.kind, plan: l.kind === 'trial' ? 'Free trial' : `${planRow(l.plan).name} · ${l.kind === 'lifetime' ? 'lifetime' : 'monthly'}`, expires_at: l.expires_at, name: c.name, email: c.email, phone: c.phone || '', restaurant: l.restaurant || c.restaurant };
 }));
 app.post('/api/connect/approve', wrap((req) => {
   const c = asCustomer(req), b = req.body || {}, r = connectRow(b.code);
@@ -290,14 +328,15 @@ app.post('/api/connect/approve', wrap((req) => {
   const restaurant = str(b.restaurant) || c.restaurant; if (!restaurant) throw new E('Enter your restaurant name');
   if (!str(c.restaurant)) Q('UPDATE customers SET restaurant=? WHERE id=?').run(restaurant, c.id);
   let lid;
-  if (b.license_id && b.license_id !== 'trial') { const l = Q(`SELECT * FROM licenses WHERE id=? AND customer_id=? AND status!='revoked'`).get(str(b.license_id), c.id); if (!l) throw new E('License not found on your account'); lid = l.id; }
-  else {
-    if (Q(`SELECT 1 FROM licenses WHERE customer_id=? AND cycle='trial'`).get(c.id)) throw new E('Your free trial was already used. Choose your license, or buy a plan.');
-    lid = 'LIC-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  if (b.license_id && b.license_id !== 'trial') {
+    const l = Q(`SELECT * FROM licenses WHERE id=? AND customer_id=?`).get(str(b.license_id), c.id); if (!l) throw new E('License key not found on your account');
+    activateKey(l, r.device_id, r.device); lid = l.id;
+  } else {
+    if (Q(`SELECT 1 FROM licenses WHERE customer_id=? AND kind='trial'`).get(c.id)) throw new E('Your free trial was already used. Choose one of your keys, or buy a plan.');
     const top = Q('SELECT code FROM plans WHERE active=1 ORDER BY sort DESC, monthly_price DESC').get();
-    Q(`INSERT INTO licenses(id, customer_id, restaurant, plan, cycle, expires_at, key, note) VALUES (?,?,?,?, 'trial', ?, '', 'Free 14-day trial')`)
-      .run(lid, c.id, restaurant, top.code, new Date(Date.now() + 14 * 864e5).toISOString());
-    signLicense(lid); log(c.email, 'trial_started', lid, { device: r.device });
+    lid = createKey(c.id, restaurant, top.code, 'trial', 'Free 14-day trial');
+    activateKey(Q('SELECT * FROM licenses WHERE id=?').get(lid), r.device_id, r.device);
+    log(c.email, 'trial_started', lid, { device: r.device });
     notify(`New free trial: ${restaurant}`, { restaurant, name: c.name, email: c.email, phone: c.phone || '', license: lid, device: r.device });
   }
   Q(`UPDATE connect_codes SET status='approved', customer_id=?, license_id=?, approved_at=datetime('now') WHERE code=?`).run(c.id, lid, r.code);
@@ -325,20 +364,20 @@ app.post('/api/admin/login', limit(10), wrap((req) => {
 app.get('/api/admin/overview', wrap((req) => {
   asAdmin(req);
   const lic = Q(`SELECT l.*, p.monthly_price, p.yearly_price FROM licenses l JOIN plans p ON p.code=l.plan`).all();
-  const active = lic.filter((l) => l.status === 'active' && Date.parse(l.expires_at) > Date.now());
-  const mrr = active.reduce((a, l) => a + (l.cycle === 'yearly' ? l.yearly_price / 12 : l.monthly_price), 0);
+  const active = lic.filter((l) => l.status === 'active' && l.activated_at && Date.parse(l.expires_at) > Date.now());
+  const mrr = active.filter((l) => ['monthly', 'yearly'].includes(l.kind)).reduce((a, l) => a + (l.kind === 'yearly' ? l.yearly_price / 12 : l.monthly_price), 0);
   const soon = active.filter((l) => Date.parse(l.expires_at) - Date.now() < 14 * 864e5).map((l) => ({ id: l.id, restaurant: l.restaurant, plan: l.plan, expires_at: l.expires_at }));
   const month = new Date().toISOString().slice(0, 7);
   const rev = Q(`SELECT COALESCE(SUM(amount),0) v, COUNT(*) n FROM payments WHERE status='paid' AND strftime('%Y-%m', paid_at)=?`).get(month);
   const byPlan = {}; active.forEach((l) => (byPlan[l.plan] = (byPlan[l.plan] || 0) + 1));
-  return { customers: Q('SELECT COUNT(*) c FROM customers').get().c, active: active.length, expired: lic.filter((l) => l.status === 'active' && Date.parse(l.expires_at) <= Date.now()).length,
+  return { customers: Q('SELECT COUNT(*) c FROM customers').get().c, active: active.length, expired: lic.filter((l) => l.status === 'active' && l.activated_at && Date.parse(l.expires_at) <= Date.now()).length, unused: lic.filter((l) => !l.activated_at && l.status === 'active').length,
     revoked: lic.filter((l) => l.status === 'revoked').length, mrr: Math.round(mrr), revenue_month: rev.v, payments_month: rev.n, by_plan: byPlan, expiring_soon: soon,
     recent: Q(`SELECT p.*, c.restaurant, c.email FROM payments p JOIN customers c ON c.id=p.customer_id ORDER BY p.id DESC LIMIT 10`).all(),
     events: Q('SELECT * FROM events ORDER BY id DESC LIMIT 20').all(), gateway: getSet('gateway'), pending: Q(`SELECT COUNT(*) n FROM payments WHERE status='pending' AND gateway='manual'`).get().n };
 }));
 app.get('/api/admin/customers', wrap((req) => { asAdmin(req); return Q(`SELECT c.id, c.name, c.email, c.phone, c.restaurant, c.city, c.created_at, (SELECT COUNT(*) FROM licenses WHERE customer_id=c.id) licenses,
   (SELECT COALESCE(SUM(amount),0) FROM payments WHERE customer_id=c.id AND status='paid') paid FROM customers c ORDER BY c.id DESC`).all(); }));
-app.get('/api/admin/licenses', wrap((req) => { asAdmin(req); return Q(`SELECT l.id, l.restaurant, l.plan, l.cycle, l.status, l.expires_at, l.note, l.created_at, l.updated_at, c.email, c.name, c.phone, l.key
+app.get('/api/admin/licenses', wrap((req) => { asAdmin(req); return Q(`SELECT l.id, l.restaurant, l.plan, l.cycle, l.kind, l.code, l.activated_at, l.device_name, l.status, l.expires_at, l.note, l.created_at, l.updated_at, c.email, c.name, c.phone, l.key
   FROM licenses l JOIN customers c ON c.id=l.customer_id ORDER BY l.created_at DESC`).all(); }));
 // manual payments (bank transfer, JazzCash, Easypaisa): confirm when the money has arrived, which issues or extends the license
 app.post('/api/admin/payments/:id/mark-paid', wrap((req) => { const a = asAdmin(req); const p = Q('SELECT * FROM payments WHERE id=?').get(Number(req.params.id));
@@ -354,27 +393,27 @@ app.get('/api/admin/payments', wrap((req) => { asAdmin(req); return Q(`SELECT p.
 app.post('/api/admin/licenses', wrap((req) => {
   const a = asAdmin(req), b = req.body || {};
   const email = str(b.email).toLowerCase(); if (!email || !str(b.restaurant)) throw new E('Email and restaurant name are required');
-  const plan = planRow(b.plan), months = Math.max(1, Math.min(36, parseInt(b.months, 10) || 1));
+  const plan = planRow(b.plan), kind = b.kind === 'lifetime' ? 'lifetime' : 'monthly';
   let c = Q('SELECT * FROM customers WHERE email=?').get(email);
   if (!c) c = Q('SELECT * FROM customers WHERE id=?').get(Number(Q('INSERT INTO customers(name, email, phone, restaurant, password_hash) VALUES (?,?,?,?,?)')
     .run(str(b.name) || str(b.restaurant), email, str(b.phone), str(b.restaurant), hash(tok())).lastInsertRowid));
-  const lid = 'LIC-' + crypto.randomBytes(4).toString('hex').toUpperCase();
-  Q(`INSERT INTO licenses(id, customer_id, restaurant, plan, cycle, expires_at, key, note) VALUES (?,?,?,?,?,?, '', ?)`).run(lid, c.id, str(b.restaurant), plan.code, months >= 12 ? 'yearly' : 'monthly', addMonths(new Date().toISOString(), months), str(b.note));
-  signLicense(lid);
+  const lid = createKey(c.id, str(b.restaurant), plan.code, kind, str(b.note) || 'Issued by Zynverix');
   if (Number(b.amount) > 0) Q(`INSERT INTO payments(customer_id, license_id, plan, cycle, amount, gateway, token, status, paid_at, note) VALUES (?,?,?,?,?, 'manual', ?, 'paid', datetime('now'), ?)`)
-    .run(c.id, lid, plan.code, months >= 12 ? 'yearly' : 'monthly', Number(b.amount), tok(), str(b.note) || 'manual');
-  log(a.email, 'license_issued', lid, { plan: plan.code, months, amount: b.amount });
+    .run(c.id, lid, plan.code, kind, Number(b.amount), tok(), str(b.note) || 'manual');
+  log(a.email, 'license_issued', lid, { plan: plan.code, kind, amount: b.amount });
   return Q('SELECT * FROM licenses WHERE id=?').get(lid);
 }));
 app.put('/api/admin/licenses/:id', wrap((req) => {
   const a = asAdmin(req), b = req.body || {};
   const l = Q('SELECT * FROM licenses WHERE id=?').get(req.params.id); if (!l) throw new E('License not found', 404);
+  if (b.action === 'extend' && !l.activated_at) throw new E('This key is not in use yet; its time starts when it is entered');
   if (b.action === 'extend') { const days = parseInt(b.days, 10); if (!(days > 0 && days <= 1100)) throw new E('Days must be 1 to 1100');
     const base = Date.parse(l.expires_at) > Date.now() ? Date.parse(l.expires_at) : Date.now(); Q('UPDATE licenses SET expires_at=? WHERE id=?').run(new Date(base + days * 864e5).toISOString(), l.id); }
   else if (b.action === 'plan') { planRow(b.plan); Q('UPDATE licenses SET plan=? WHERE id=?').run(b.plan, l.id); }
   else if (b.action === 'revoke') Q(`UPDATE licenses SET status='revoked' WHERE id=?`).run(l.id);
   else if (b.action === 'restore') Q(`UPDATE licenses SET status='active' WHERE id=?`).run(l.id);
   else if (b.action === 'note') Q('UPDATE licenses SET note=? WHERE id=?').run(str(b.note), l.id);
+  else if (b.action === 'move') Q('UPDATE licenses SET device_id=NULL, device_name=NULL WHERE id=?').run(l.id); // the key can be entered on a new PC (time keeps running)
   else throw new E('Unknown action');
   signLicense(l.id);
   log(a.email, 'license_' + b.action, l.id, b);
@@ -384,19 +423,19 @@ app.get('/api/admin/plans', wrap((req) => { asAdmin(req); return Q('SELECT * FRO
 app.put('/api/admin/plans/:code', wrap((req) => {
   const a = asAdmin(req), b = req.body || {}; const p = planRow(req.params.code);
   const feats = Array.isArray(b.features) ? b.features.filter((f) => ALL.includes(f)) : p.features;
-  Q('UPDATE plans SET name=?, tagline=?, monthly_price=?, yearly_price=?, features=?, limits=?, highlights=?, active=? WHERE code=?').run(str(b.name) || p.name, str(b.tagline ?? p.tagline),
-    Number(b.monthly_price ?? p.monthly_price), Number(b.yearly_price ?? p.yearly_price), JSON.stringify(feats), JSON.stringify(b.limits || p.limits), JSON.stringify(b.highlights || p.highlights),
+  Q('UPDATE plans SET name=?, tagline=?, monthly_price=?, yearly_price=?, lifetime_price=?, features=?, limits=?, highlights=?, active=? WHERE code=?').run(str(b.name) || p.name, str(b.tagline ?? p.tagline),
+    Number(b.monthly_price ?? p.monthly_price), Number(b.yearly_price ?? p.yearly_price), Number(b.lifetime_price ?? p.lifetime_price), JSON.stringify(feats), JSON.stringify(b.limits || p.limits), JSON.stringify(b.highlights || p.highlights),
     b.active === undefined ? p.active : (b.active ? 1 : 0), p.code);
   Q(`SELECT id FROM licenses WHERE plan=? AND status='active'`).all(p.code).forEach((l) => signLicense(l.id)); // existing customers get the new features on their next check
   log(a.email, 'plan_changed', p.code, b);
   return planRow(p.code);
 }));
 app.get('/api/admin/settings', wrap((req) => { asAdmin(req); return { gateway: getSet('gateway'), contact_email: getSet('contact_email') || 'info@zynverix.com', contact_whatsapp: getSet('contact_whatsapp') || '', google_client_id: getSet('google_client_id') || '', manual_instructions: getSet('manual_instructions') || '', notify_url: getSet('notify_url') || '', safepay_env: getSet('safepay_env'), safepay_api_key: getSet('safepay_api_key'),
-  safepay_secret_set: !!getSet('safepay_secret'), site_url: getSet('site_url'), public_key: PUBLIC_KEY }; }));
+  safepay_secret_set: !!getSet('safepay_secret'), site_url: getSet('site_url'), grace_days: getSet('grace_days') ?? '3', public_key: PUBLIC_KEY }; }));
 app.put('/api/admin/settings', wrap((req) => {
   const a = asAdmin(req), b = req.body || {};
   if (b.gateway && !['off', 'manual', 'test', 'safepay'].includes(b.gateway)) throw new E('Unknown payment mode');
-  for (const k of ['gateway', 'safepay_env', 'safepay_api_key', 'site_url', 'contact_email', 'contact_whatsapp', 'manual_instructions', 'notify_url', 'google_client_id']) if (b[k] !== undefined) setSet(k, str(b[k]));
+  for (const k of ['gateway', 'safepay_env', 'safepay_api_key', 'site_url', 'contact_email', 'contact_whatsapp', 'manual_instructions', 'notify_url', 'google_client_id', 'grace_days']) if (b[k] !== undefined) setSet(k, str(b[k]));
   if (str(b.safepay_secret)) setSet('safepay_secret', str(b.safepay_secret));
   safepayClient = null; log(a.email, 'settings_changed', null, { ...b, safepay_secret: b.safepay_secret ? '(set)' : undefined });
   return { ok: true };

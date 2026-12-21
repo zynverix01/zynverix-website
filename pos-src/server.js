@@ -83,7 +83,7 @@ setInterval(async () => {
 async function refreshLicense() {
   const st = api.license.state();
   if (!st.lid) return { status: st.status, note: 'no license key to check' };
-  const res = await fetch(`${PORTAL_URL}/api/licenses/check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lid: st.lid }), signal: AbortSignal.timeout(8000) });
+  const res = await fetch(`${PORTAL_URL}/api/licenses/check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lid: st.lid, device_id: api.license.installId() }), signal: AbortSignal.timeout(8000) });
   const d = await res.json();
   if (!res.ok) throw new Error(d.error || 'portal error');
   api.license.checked();
@@ -122,13 +122,39 @@ app.post('/api/license/refresh', async (req, res) => {
     res.json(await refreshLicense());
   } catch (e) { res.status(e.status || 502).json({ error: e.status ? e.message : 'Could not reach the Zynverix portal: ' + e.message, code: e.code }); }
 });
+// a license key the owner typed (ZYN-XXXX-XXXX-XXXX) is exchanged with the portal for the signed license, tied to this PC
+const KEY_RE = /^\s*ZYN-?[A-Z0-9]{4}-?[A-Z0-9]{4}-?[A-Z0-9]{4}\s*$/i;
+async function exchangeKey(code) {
+  if (!KEY_RE.test(String(code || ''))) { const e = new Error('Type the key exactly as it shows in your Zynverix account, like ZYN-ABCD-EFGH-JKLM'); e.status = 400; throw e; }
+  let r;
+  try { r = await fetch(`${PORTAL_URL}/api/licenses/activate`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: String(code).trim(), device_id: api.license.installId(), device_name: `${require('os').hostname()} (Zynverix POS)` }), signal: AbortSignal.timeout(12000) }); }
+  catch { const e = new Error('This PC needs internet once to activate a key. Connect to the internet and try again.'); e.status = 503; throw e; }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d.error || 'The key could not be activated'); e.status = r.status === 404 || r.status === 409 || r.status === 403 ? r.status : 400; throw e; }
+  return d;
+}
+app.post('/api/license/activate', async (req, res) => {
+  try {
+    const h = req.headers.authorization || '', token = h.startsWith('Bearer ') ? h.slice(7) : null;
+    const me = api.handle('GET', '/api/me', null, null, token);
+    if (me.role !== 'admin') return res.status(403).json({ error: 'Only the owner can do this' });
+    const d = await exchangeKey(req.body?.code);
+    res.json(api.handle('POST', '/api/license', null, { key: d.key }, token));
+  } catch (e) { res.status(e.status || 500).json({ error: e.message, code: e.code }); }
+});
+app.post('/api/public/license/activate', async (req, res) => { // only on the setup screen
+  if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
+  try { const d = await exchangeKey(req.body?.code); res.json({ license_key: d.key, kind: d.kind, plan: d.plan, expires_at: d.expires_at }); }
+  catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
 // first-run sign in: link this PC to the owner's Zynverix account (Google or email) and collect the license.
 // Only while the POS is not set up yet.
 const setupOpen = () => api.handle('GET', '/api/public/setup', {}, null, null).needs_setup;
 app.post('/api/public/connect/start', async (req, res) => {
   if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
   try {
-    const r = await fetch(`${PORTAL_URL}/api/connect/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: `${require('os').hostname()} (Zynverix POS)` }), signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`${PORTAL_URL}/api/connect/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device: `${require('os').hostname()} (Zynverix POS)`, device_id: api.license.installId() }), signal: AbortSignal.timeout(10000) });
     res.status(r.status).json(await r.json());
   } catch { res.status(503).json({ error: 'No internet connection. You can continue without an account and connect it later.' }); }
 });

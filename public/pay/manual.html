@@ -19,7 +19,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 fetch(`/api/pay/${encodeURIComponent(q.get('pid'))}?t=${encodeURIComponent(q.get('t'))}`).then((r) => r.json()).then((p) => {
   if (p.error) { $('#info').textContent = p.error; return; }
   const plan = p.plan.charAt(0).toUpperCase() + p.plan.slice(1);
-  $('#info').innerHTML = `${esc(plan)} plan · ${p.cycle === 'yearly' ? 'yearly' : 'monthly'} · <b>Rs ${Number(p.amount).toLocaleString('en-PK')}</b>`;
+  $('#info').innerHTML = `${esc(plan)} plan · ${p.cycle === 'lifetime' ? 'one-time (lifetime) key' : 'monthly key (30 days)'} · <b>Rs ${Number(p.amount).toLocaleString('en-PK')}</b>`;
   $('#ref').textContent = p.reference;
   $('#how').textContent = p.instructions || 'We will contact you with our bank, JazzCash and Easypaisa details.';
   $('#contact').innerHTML = [p.whatsapp ? `on WhatsApp <a href="https://wa.me/${esc(p.whatsapp.replace(/\D/g, ''))}?text=${encodeURIComponent('Payment for Zynverix POS, reference ' + p.reference)}" target="_blank" rel="noopener">${esc(p.whatsapp)}</a>` : '',

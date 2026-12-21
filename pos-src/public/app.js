@@ -219,11 +219,13 @@ function licenseBanner(force) {
   const L = state.license, el = $('#licBanner'); if (!el || !L) return;
   let msg = '', cls = '';
   if (['expired', 'revoked', 'none'].includes(L.status) || force) { msg = L.status === 'revoked' ? 'This license was cancelled by Zynverix. Contact support.' : 'Your Zynverix subscription has ended. You can still see your data, but new orders are blocked until you renew.'; cls = 'bad'; }
-  else if (L.status === 'grace') { msg = `Your subscription ended. Renew within the grace period (until ${L.grace_until.slice(0, 10)}) to avoid interruption.`; cls = 'bad'; }
+  if (L.status === 'revoked') msg = 'This license key was cancelled or moved to another PC. Enter a new key, or contact Zynverix.';
+  else if (L.status === 'expired' && L.kind === 'monthly') msg = 'Your monthly key has ended. Buy next month\'s key in your Zynverix account and enter it here. Your data is safe; new orders are blocked until then.';
+  else if (L.status === 'grace') { msg = `Your monthly key ended on ${L.expires_at.slice(0, 10)}. Enter next month's key before ${L.grace_until.slice(0, 10)} to keep taking orders.`; cls = 'bad'; }
   else if (L.status === 'trial' && L.days_left <= 14) msg = `Free trial · ${L.days_left} day${L.days_left === 1 ? '' : 's'} left. All features are on.`;
-  else if (L.days_left <= 7) msg = `Your ${L.plan_name} plan renews in ${L.days_left} days.`;
+  else if (L.status === 'active' && L.kind !== 'lifetime' && L.days_left <= 5) { msg = `Your monthly key ends in ${L.days_left} day${L.days_left === 1 ? '' : 's'} (${L.expires_at.slice(0, 10)}). Buy next month's key now so nothing stops.`; cls = L.days_left <= 2 ? 'bad' : ''; }
   el.className = 'licbanner ' + cls + (msg ? '' : ' hidden');
-  el.innerHTML = msg ? `${esc(msg)} ${state.user?.role === 'admin' ? '<button class="btn small" id="licGo">License &amp; plans</button>' : '<span class="muted">Ask the owner to renew.</span>'}` : '';
+  el.innerHTML = msg ? `${esc(msg)} ${state.user?.role === 'admin' ? '<button class="btn small" id="licGo">Enter or buy a key</button>' : '<span class="muted">Ask the owner to renew.</span>'}` : '';
   const g = $('#licGo'); if (g) g.onclick = () => { state.setTab = 'license'; show('settings'); };
 }
 // Before login: first-run setup wizard, or the login screen with the restaurant's branding
@@ -236,7 +238,7 @@ async function preLogin() {
     applyTheme(b.theme); if (b.restaurant_name) document.title = `${b.restaurant_name} · POS`;
     $('#lgName').textContent = b.restaurant_name || 'Zynverix POS';
     if (b.logo) $('#lgLogo').src = b.logo;
-    $('#lgLic').textContent = b.license ? (b.license.status === 'trial' ? `Free trial · ${b.license.days_left} days left` : ['expired', 'revoked', 'none'].includes(b.license.status) ? 'Subscription ended: sign in as the owner to renew' : `${b.license.plan_name} plan`) : '';
+    $('#lgLic').textContent = b.license ? (b.license.status === 'trial' ? `Free trial · ${b.license.days_left} days left` : ['expired', 'revoked', 'none'].includes(b.license.status) ? 'License ended: the owner signs in to enter a new key' : b.license.kind === 'lifetime' ? `${b.license.plan_name} · lifetime` : `${b.license.plan_name} · ${b.license.days_left} days left`) : '';
     await loginUI.show();
   } catch {}
 }
@@ -313,6 +315,7 @@ const wizard = (() => {
     Object.assign(b, { logo: logo || undefined, theme_preset: preset, theme_primary: theme.primary, theme_sidebar: theme.sidebar, theme_highlight: theme.highlight, theme_accent: theme.accent });
     const btn = $('#wzFinish'); btn.disabled = true;
     try {
+      if (b.license_key && !/^ZYN1\./.test(b.license_key.trim())) { const k = await api('POST', '/api/public/license/activate', { code: b.license_key }); b.license_key = k.license_key; }
       await api('POST', '/api/public/setup', b);
       const r = await api('POST', '/api/login', { username: b.username, password: b.password });
       state.token = r.token; store.set('pos_token', r.token); await boot();
@@ -1856,16 +1859,25 @@ RENDER.settings = guard(async () => {
   if (tab === 'license') {
     const L = lic, feats = { pos: 'Billing & tables', kds: 'Kitchen screens', takeaway_delivery: 'Takeaway & delivery', qr_ordering: 'Table QR ordering', online_ordering: 'Online ordering', tracking: 'Customer tracking',
       riders: 'Rider GPS', live_dashboard: 'Live view', inventory: 'Warehouses, pipelines, recipes', staff: 'Staff & salaries', expenses: 'Expenses', cash: 'Cash & card closing', monthly_report: 'Monthly audit report', audit: 'Audit log', pra: 'PRA e-IMS' };
-    body.innerHTML = `<div class="grid2"><div class="panel"><h3>${esc(L.plan_name || 'No license')}</h3>
-        <div class="row"><span class="pill ${L.status === 'active' || L.status === 'trial' ? 'ok' : 'bad'}">${L.status}</span>${L.expires_at ? `<span class="muted">${L.status === 'trial' ? 'Trial ends' : 'Valid until'} ${L.expires_at.slice(0, 10)} · ${L.days_left} days</span>` : ''}</div>
-        ${L.restaurant ? `<p class="small">Licensed to <b>${esc(L.restaurant)}</b> · ${esc(L.email || '')} · license ${esc(L.lid || '')}</p>` : ''}
+    const acct = esc(L.renew_url || ((L.portal_url || 'https://pos.zynverix.com').replace(/\/$/, '') + '/account.html'));
+    const life = L.kind === 'lifetime', running = ['active', 'grace'].includes(L.status) && !life && L.days_left != null;
+    const pct = running ? Math.max(0, Math.min(100, Math.round((L.days_left / 30) * 100))) : 0;
+    const pill = L.status === 'trial' ? ['ok', 'Free trial'] : L.status === 'active' ? ['ok', life ? 'Lifetime' : 'Active'] : L.status === 'grace' ? ['bad', 'Ended · grace days'] : L.status === 'revoked' ? ['bad', 'Cancelled / moved'] : L.status === 'expired' ? ['bad', 'Ended'] : ['bad', 'No license'];
+    body.innerHTML = `<div class="grid2"><div class="panel"><h3>${esc(L.plan_name || 'No license')}${L.kind && L.status !== 'trial' ? ` <span class="muted small">· ${life ? 'one-time (lifetime) key' : 'monthly key'}</span>` : ''}</h3>
+        <div class="row"><span class="pill ${pill[0]}">${pill[1]}</span>${life ? '<span class="muted">Never ends</span>' : L.expires_at ? `<span class="muted">${L.status === 'trial' ? 'Trial ends' : 'Ends'} ${L.expires_at.slice(0, 10)}</span>` : ''}</div>
+        ${running || L.status === 'trial' ? `<div class="countdown"><b>${Math.max(0, L.days_left)}</b><span>day${L.days_left === 1 ? '' : 's'} left</span></div><div class="lmeter"><span style="width:${L.status === 'trial' ? Math.round((L.days_left / 14) * 100) : pct}%"></span></div>` : ''}
+        ${L.code ? `<p class="small">Key <b style="font-family:ui-monospace,Consolas,monospace">${esc(L.code)}</b>${L.restaurant ? ` · ${esc(L.restaurant)}` : ''}${L.email ? ` · ${esc(L.email)}` : ''}</p>` : L.restaurant ? `<p class="small">Licensed to <b>${esc(L.restaurant)}</b> · ${esc(L.email || '')}</p>` : ''}
         <p class="small">Limits: ${['users', 'tables', 'stations', 'locations'].map((k) => `${k} ${L.limits[k] || 'unlimited'}`).join(' · ')}</p>
         ${L.checked_at ? `<p class="muted small">Last checked with Zynverix ${L.checked_at.slice(0, 16).replace('T', ' ')}</p>` : ''}
-        <div class="row"><a class="btn primary" target="_blank" rel="noopener" href="${esc((L.portal_url || 'https://pos.zynverix.com').replace(/\/$/, ''))}/#pricing">Buy or renew a plan</a>${L.lid ? '<button class="btn" id="licRefresh">Check for renewal now</button>' : ''}</div></div>
-      <div class="panel"><h3>Enter a license key</h3><p class="muted small">After paying on the Zynverix website you get a key starting with ZYN1. Paste it here. It works without internet.</p>
-        <textarea id="licKey" rows="4" style="width:100%" placeholder="ZYN1.…"></textarea><button class="btn primary mt" id="licSave">Activate</button></div></div>
+        <div class="row">${life ? '' : `<a class="btn primary" target="_blank" rel="noopener" href="${acct}">${L.status === 'trial' || !L.kind ? 'Buy a key' : "Buy next month's key"}</a>`}${L.lid ? '<button class="btn" id="licRefresh">Check with Zynverix now</button>' : ''}</div></div>
+      <div class="panel"><h3>Enter a license key</h3><p class="muted small">Buy a key in your Zynverix account (monthly, or one-time for lifetime) and type it here. Each key works on one PC. A monthly key runs for 30 days from the moment you enter it; after that, buy and enter next month's key.</p>
+        <input id="licKey" placeholder="ZYN-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="width:100%;font:700 18px ui-monospace,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase">
+        <button class="btn primary mt" id="licSave">Activate key</button><p class="muted small">This PC needs internet for a moment to activate a key. After that it works offline.</p></div></div>
       <div class="panel"><h3>What your plan includes</h3><div class="featgrid">${Object.entries(feats).map(([k, l]) => `<div class="${L.features.includes(k) ? 'yes' : 'no'}">${L.features.includes(k) ? '✓' : '—'} ${l}</div>`).join('')}</div></div>`;
-    $('#licSave').onclick = guard(async () => { state.license = await api('POST', '/api/license', { key: $('#licKey').value }); toast('License activated'); await boot(); state.setTab = 'license'; show('settings'); });
+    $('#licSave').onclick = guard(async () => { const k = $('#licKey').value.trim(); if (!k) return toast('Type your key first', true);
+      if (/^ZYN1\./.test(k)) state.license = await api('POST', '/api/license', { key: k }); // older signed keys
+      else { if (window.DEMO) return toast('The demo cannot activate keys. Install Zynverix POS on your PC.', true); state.license = await api('POST', '/api/license/activate', { code: k }); }
+      toast(state.license.kind === 'lifetime' ? 'Lifetime key activated' : `Key activated · ${state.license.days_left} days`); await boot(); state.setTab = 'license'; show('settings'); });
     const rf = $('#licRefresh'); if (rf) rf.onclick = guard(async () => { if (window.DEMO) return toast('The demo cannot reach the Zynverix portal', true); state.license = await api('POST', '/api/license/refresh'); toast('Checked with Zynverix'); RENDER.settings(); });
   }
   bindForm();

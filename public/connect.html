@@ -70,11 +70,13 @@ $('#out').onclick = (e) => { e.preventDefault(); ls.set('zyn_session', null); sh
 async function afterLogin() {
   const a = await api('/api/account');
   $('#who').textContent = a.customer.email; $('#rname').value = a.customer.restaurant || '';
-  const active = a.licenses.filter((l) => l.status !== 'revoked');
-  const usedTrial = a.licenses.some((l) => l.cycle === 'trial');
-  const opts = active.map((l) => ({ id: l.id, label: `${esc(l.restaurant || 'License')} · ${l.cycle === 'trial' ? 'Free trial' : esc(l.plan)}`, sub: `${l.id} · valid until ${l.expires_at.slice(0, 10)}` }));
+  // keys that can go on this PC: not used yet, or used but freed for a new PC and still running
+  const active = a.licenses.filter((l) => l.status !== 'revoked' && l.kind !== 'trial' && (!l.activated_at || (!l.device_id && (l.kind === 'lifetime' || Date.parse(l.expires_at) > Date.now()))));
+  const usedTrial = a.licenses.some((l) => (l.kind || l.cycle) === 'trial');
+  const opts = active.map((l) => ({ id: l.id, label: `${esc(l.plan_name || l.plan)} · ${l.kind === 'lifetime' ? 'one-time (lifetime) key' : 'monthly key'}`,
+    sub: `${esc(l.code || l.id)} · ${!l.activated_at ? (l.kind === 'lifetime' ? 'never ends' : '30 days start today') : 'moved to this PC · ends ' + l.expires_at.slice(0, 10)}` }));
   if (!usedTrial) opts.unshift({ id: 'trial', label: 'Start my 14-day free trial', sub: 'Every feature on. No payment needed.' });
-  if (!opts.length) { $('#lics').innerHTML = '<p class="small">Your free trial was already used. <a href="/#pricing" target="_blank">Buy a plan</a>, then come back to this page.</p>'; $('#go').disabled = true; }
+  if (!opts.length) { $('#lics').innerHTML = '<p class="small">You have no unused license key and your free trial was already used. <a href="/account.html" target="_blank">Buy a key in your account</a>, then come back to this page.</p>'; $('#go').disabled = true; }
   else $('#lics').innerHTML = opts.map((o, i) => `<label class="lic"><input type="radio" name="lic" value="${esc(o.id)}" ${i === 0 ? 'checked' : ''}><div><b>${o.label}</b><div class="small muted">${esc(o.sub)}</div></div></label>`).join('');
   show('approve');
 }
