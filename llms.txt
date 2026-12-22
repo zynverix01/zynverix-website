@@ -19,7 +19,7 @@ Key facts:
 
 ## Products
 - [All products](https://zynverix.com/products/)
-- [Zynverix POS](https://zynverix.com/products/pos/): Restaurant POS and management software for Pakistan: billing, kitchen screens, QR and online ordering, rider tracking, warehouses and recipes in grams, salaries and PRA e-IMS invoices. Runs offline on a restaurant PC. Plans from Rs 2,500 a month, 14-day free trial. Demo and download at https://pos.zynverix.com
+- [Zynverix POS](https://zynverix.com/products/pos/): Restaurant POS and management software for Pakistan: billing, kitchen screens, QR and online ordering, rider tracking, warehouses and recipes in grams, salaries and PRA e-IMS invoices. Runs offline on a restaurant PC. One plan with every feature: Rs 4,000 a month or Rs 25,000 one-time, with a 14-day free trial. Demo and download at https://pos.zynverix.com
 
 ## Company
 - [Industries](https://zynverix.com/industries/): how we help each type of business
