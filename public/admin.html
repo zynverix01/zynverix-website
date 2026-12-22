@@ -64,7 +64,7 @@ V.licenses = guard(async () => {
   $('#main').innerHTML = `<h2>Licenses</h2>
     <form class="card form" id="issue"><b style="grid-column:1/-1">Make a license key by hand (bank transfer, cash, free pilot)</b>
       <label>Restaurant<input name="restaurant" required></label><label>Customer email<input name="email" type="email" required></label><label>Phone<input name="phone"></label>
-      <label>Plan<select name="plan">${plans.map((p) => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select></label><label>Key type<select name="kind"><option value="monthly">Monthly (30 days from entry)</option><option value="lifetime">One-time (lifetime)</option></select></label>
+      <label>Plan<select name="plan">${plans.filter((p) => p.active).map((p) => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select></label><label>Key type<select name="kind"><option value="monthly">Monthly (30 days from entry)</option><option value="lifetime">One-time (lifetime)</option></select></label>
       <label>Amount received (Rs)<input name="amount" type="number" min="0" value="0"></label><label>Note<input name="note" placeholder="e.g. paid by bank transfer"></label><button class="btn primary">Make key</button></form>
     <div class="card scroll"><table><thead><tr><th>Key</th><th>Restaurant</th><th>Customer</th><th>Plan</th><th>In use</th><th>Status</th><th>Actions</th></tr></thead><tbody>
     ${rows.map((l) => `<tr data-id="${esc(l.id)}"><td><b style="font-family:ui-monospace,Consolas,monospace">${esc(l.code || l.id)}</b><div class="muted small">${esc(l.note || '')}</div></td><td>${esc(l.restaurant)}</td><td>${esc(l.email)}<div class="muted small">${esc(l.phone || '')}</div></td>

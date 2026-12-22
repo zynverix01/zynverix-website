@@ -47,8 +47,8 @@ async function load() {
   const now = Date.now();
   $('#acct').classList.remove('hidden');
   $('#acct').innerHTML = `<div class="card"><h2>${esc(d.customer.restaurant)}</h2><div class="muted">${esc(d.customer.name)} · ${esc(d.customer.email)}</div></div>
-    <div class="card buy"><h3>Buy a license key</h3><p class="muted small">Each key works on one restaurant PC. <b>Monthly</b>: 30 days from the day you enter it; buy a new key each month. <b>One-time</b>: pay once, it never ends.</p>
-      <div class="buyrow"><select id="bPlan">${plans.map((p) => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select>
+    <div class="card buy"><h3>Buy a license key</h3><p class="muted small">Each key works on one restaurant PC. Every key has all features. <b>Monthly</b>: 30 days from the day you enter it; buy a new key each month. <b>One-time</b>: pay once, it never ends.</p>
+      <div class="buyrow"><select id="bPlan" ${plans.length < 2 ? 'hidden' : ''}>${plans.map((p) => `<option value="${p.code}">${esc(p.name)}</option>`).join('')}</select>
       <div class="seg"><button type="button" class="on" data-k="monthly">Monthly</button><button type="button" data-k="lifetime">One-time</button></div>
       <b id="bPrice"></b><button class="btn primary" id="bGo">Buy key</button></div></div>
     <h2 style="margin:6px 0 0">My license keys</h2>
@@ -63,7 +63,7 @@ async function load() {
         ${bar !== null ? `<div class="meter"><span style="width:${bar}%"></span></div>` : ''}
         ${l.code ? `<div class="code">${esc(l.code)}</div>` : `<label style="margin-top:10px">License key<textarea class="key" readonly>${esc(l.key)}</textarea></label>`}
         <div class="row" style="margin-top:8px"><button class="btn" data-copy="${esc(l.code || l.key)}">Copy key</button>
-          ${used && kind !== 'lifetime' && left <= 7 ? `<button class="btn primary" data-next="${esc(l.plan)}">Buy next month's key</button>` : ''}</div>
+          ${used && kind !== 'lifetime' && left <= 7 ? `<button class="btn primary" data-next="${esc(plans[0]?.code || l.plan)}">Buy next month's key</button>` : ''}</div>
         ${!used ? '<p class="small muted" style="margin:8px 0 0">Enter it in Zynverix POS: <b>Settings → License → Enter key</b>, or in the setup screen.</p>' : ''}</div></div>`; }).join('')
       || '<div class="card">No license keys yet. Buy one above, or start the free trial from Zynverix POS.</div>'}
     ${d.payments.filter((p) => p.status === 'pending' && p.gateway === 'manual').map((p) => `<div class="card" style="background:#fff8e1"><b>Waiting for your payment of ${money(p.amount)}</b> (reference ZP-${p.id}).

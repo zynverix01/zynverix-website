@@ -99,6 +99,17 @@ if (!Q('SELECT COUNT(*) c FROM plans').get().c) {
 }
 for (const [code, price] of [['starter', 45000], ['growth', 99000], ['pro', 160000]]) Q('UPDATE plans SET lifetime_price=? WHERE code=? AND lifetime_price IS NULL').run(price, code);
 Q('UPDATE plans SET lifetime_price=monthly_price*18 WHERE lifetime_price IS NULL').run();
+// one plan for the Pakistan launch: everything included, Rs 4,000 a month or Rs 25,000 once (runs once; later price edits in admin stay)
+if (getSet('single_plan_v1') !== '1') {
+  if (!Q(`SELECT 1 FROM plans WHERE code='full'`).get())
+    Q('INSERT INTO plans(code, name, tagline, monthly_price, yearly_price, lifetime_price, features, limits, highlights, sort, active) VALUES (?,?,?,?,?,?,?,?,?,?,1)')
+      .run('full', 'Zynverix POS', 'Everything your restaurant needs, in one plan', 4000, 40000, 25000, JSON.stringify(ALL), JSON.stringify({}),
+        JSON.stringify(['Billing, tables, takeaway & delivery', 'Kitchen screens and kitchen tickets', 'Table QR ordering, online ordering & customer tracking',
+          'Rider app with live GPS', 'Stock, warehouses & recipes in grams', 'Staff, salaries & expenses', 'Cash & card day closing, monthly audit report',
+          'Live owner view & audit log', 'PRA e-IMS invoices', 'Unlimited staff, tables, kitchens & stores'], ), 0);
+  Q(`UPDATE plans SET active=0 WHERE code!='full'`).run();
+  setSet('single_plan_v1', '1');
+}
 if (!Q('SELECT COUNT(*) c FROM admins').get().c) {
   const email = process.env.ZYN_ADMIN_EMAIL || 'admin@zynverix.com';
   const pw = process.env.ZYN_ADMIN_PASSWORD || crypto.randomBytes(6).toString('base64url');

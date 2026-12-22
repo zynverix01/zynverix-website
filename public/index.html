@@ -42,11 +42,11 @@ ul.ticks li::before{content:"";position:absolute;left:0;top:11px;width:18px;heig
 .cycle{display:inline-flex;background:#fff;border:1px solid var(--line);border-radius:99px;padding:4px;margin-bottom:24px}
 .cycle button{border:0;background:none;padding:9px 18px;border-radius:99px;font-weight:700;cursor:pointer}
 .cycle button.on{background:var(--brand);color:#fff}
-.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:stretch}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start}
 @media (max-width:900px){.plans{grid-template-columns:1fr}}
 .plan{display:flex;flex-direction:column;gap:12px}
 .plan.hot{border:2px solid var(--brand);box-shadow:0 20px 50px rgba(75,47,224,.18);position:relative}
-.plan.hot::before{content:"Most chosen";position:absolute;top:-13px;left:22px;background:var(--brand);color:#fff;font-weight:700;font-size:13px;padding:3px 12px;border-radius:99px}
+.plan.hot::before{content:"Best value";position:absolute;top:-13px;left:22px;background:var(--brand);color:#fff;font-weight:700;font-size:13px;padding:3px 12px;border-radius:99px}
 .price{font-family:Outfit,system-ui,sans-serif;font-size:40px;font-weight:800}.price small{font-size:16px;color:var(--muted);font-weight:600}
 .plan ul{flex:1}
 .faq details{border-bottom:1px solid var(--line);padding:16px 0}.faq summary{font-weight:700;cursor:pointer;font-size:18px}
@@ -90,19 +90,18 @@ footer{background:var(--night);color:#bdb6ee;padding:40px 0}footer a{color:#fff}
 </div></section>
 
 <section id="pricing" class="bands"><div class="wrap">
-  <h2>Simple plans in rupees</h2><p class="lead">Every plan starts with a 14-day free trial with all features. PRA e-IMS is included in every plan. Pay monthly, or pay once and keep it forever.</p>
-  <div class="cycle" role="group" aria-label="Billing period"><button data-c="monthly" class="on">Monthly</button><button data-c="lifetime">One-time · yours forever</button></div>
+  <h2>One plan. Everything included.</h2><p class="lead">No packages to compare: every restaurant gets every feature. Start with a 14-day free trial, then pay monthly or pay once and keep it forever.</p>
   <div class="plans" id="plans"></div>
-  <p class="muted small" style="margin-top:16px">Prices are per restaurant branch. Each license key runs one restaurant PC (with as many tills, tablets and phones on its WiFi as your plan's logins allow). A monthly key runs for 30 days from the day you enter it; then you buy next month's key from your account. A one-time key never ends.</p>
+  <p class="muted small" style="margin-top:16px">Prices are per restaurant branch. Each license key runs one restaurant PC, with as many tills, tablets and phones on its WiFi as you like. A monthly key runs for 30 days from the day you enter it; then you buy next month's key from your account. A one-time key never ends.</p>
 </div></section>
 
 <section id="faq"><div class="wrap faq">
   <h2>Questions</h2>
   <details><summary>Does it work without internet?</summary><p>Yes. Zynverix POS runs on a computer in your restaurant. Billing, kitchen screens, tables and reports keep working when the internet is down. PRA invoices wait in a queue and go out when the internet is back. Online orders, tracking links and rider GPS need internet.</p></details>
   <details><summary>How do I install it?</summary><p>Download the Windows installer and run it on the restaurant's main PC. It adds a Zynverix POS icon to the desktop and starts by itself with Windows. Nothing else to install. Your data stays on that PC and is kept when you update.</p></details>
-  <details><summary>How does the license work?</summary><p>After you pay, your account shows a license key. Paste it in Settings → License. The POS checks it on the computer itself, so no internet is needed. When you renew, the POS picks up the new key by itself the next time it is online.</p></details>
-  <details><summary>What happens if I don't renew?</summary><p>You get a 7-day grace period. After that the POS becomes read-only: you can see all your data and reports, but cannot take new orders until you renew. Nothing is deleted.</p></details>
-  <details><summary>Is PRA e-IMS included?</summary><p>Yes, in every plan. It works with the PRA fiscal device program or PRA's cloud API using the POS ID and token PRA gives you. The PRA invoice number and QR code print on every receipt.</p></details>
+  <details><summary>How does the license work?</summary><p>After you pay, your account shows a license key like ZYN-ABCD-EFGH-JKLM. Type it in Zynverix POS under Settings → License. Each key works on one PC. A monthly key runs for 30 days from the day you enter it; a one-time key never ends. The PC needs internet only for a moment to activate the key.</p></details>
+  <details><summary>What happens when a monthly key ends?</summary><p>The POS reminds you 5 days before. After the 30 days you get 3 extra days to enter next month's key. After that the POS stops taking new orders, but all your data and reports stay safe. Enter a new key and you carry on where you left off.</p></details>
+  <details><summary>Is PRA e-IMS included?</summary><p>Yes, always included. It works with the PRA fiscal device program or PRA's cloud API using the POS ID and token PRA gives you. The PRA invoice number and QR code print on every receipt.</p></details>
   <details><summary>What computer do I need?</summary><p>Any Windows 10/11 PC with 4 GB RAM. Other phones and tablets connect to it over your WiFi. A thermal receipt printer and kitchen printers on the network are supported.</p></details>
 </div></section>
 
@@ -138,18 +137,20 @@ const FEATS = [['Bill', 'Fast billing & tables', 'Dine-in, takeaway and delivery
 $('#featGrid').innerHTML = FEATS.map(([i, t, d]) => `<div class="card"><div class="ico">${i}</div><h3>${t}</h3><p>${d}</p></div>`).join('');
 let plans = [], cycle = 'monthly', chosen = null, site = { sales_open: true, contact: 'info@zynverix.com' };
 const draw = () => {
-  $('#plans').innerHTML = plans.map((p) => `<div class="card plan ${p.code === 'growth' ? 'hot' : ''}"><h3 style="font-size:24px">${esc(p.name)}</h3><div class="muted">${esc(p.tagline || '')}</div>
-    <div class="price">${money(cycle === 'lifetime' ? p.lifetime_price : p.monthly_price)} <small>${cycle === 'lifetime' ? 'once' : '/ month'}</small></div>
-    ${cycle === 'lifetime' ? `<div class="small muted">Pay once, no monthly fee. Same as ${Math.round(p.lifetime_price / p.monthly_price)} months.</div>` : '<div class="small muted">New key every 30 days</div>'}
-    <ul class="ticks">${p.highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>
-    ${site.sales_open ? `<button class="btn ${p.code === 'growth' ? 'primary' : ''}" data-p="${p.code}">Choose ${esc(p.name)}</button>`
-      : `<a class="btn ${p.code === 'growth' ? 'primary' : ''}" href="/get">Start 14-day free trial</a>`}</div>`).join('')
+  const p = plans[0]; if (!p) return;
+  const card = (c) => `<div class="card plan ${c === 'lifetime' ? 'hot' : ''}"><h3 style="font-size:24px">${c === 'lifetime' ? 'One-time' : 'Monthly'}</h3>
+    <div class="muted">${c === 'lifetime' ? 'Pay once. It is yours forever.' : 'Pay as you go, stop any time.'}</div>
+    <div class="price">${money(c === 'lifetime' ? p.lifetime_price : p.monthly_price)} <small>${c === 'lifetime' ? 'once' : '/ month'}</small></div>
+    <div class="small muted">${c === 'lifetime' ? `No monthly fee ever. Pays for itself in about ${Math.ceil(p.lifetime_price / p.monthly_price)} months.` : 'A new key every 30 days from your account.'}</div>
+    ${site.sales_open ? `<button class="btn ${c === 'lifetime' ? 'primary' : ''}" data-c="${c}">Get ${c === 'lifetime' ? 'one-time' : 'monthly'}</button>`
+      : `<a class="btn ${c === 'lifetime' ? 'primary' : ''}" href="/get">Start 14-day free trial</a>`}</div>`;
+  $('#plans').innerHTML = card('monthly') + card('lifetime')
+    + `<div class="card plan"><h3 style="font-size:20px">Everything included</h3><ul class="ticks">${p.highlights.map((h) => `<li>${esc(h)}</li>`).join('')}</ul></div>`
     + (site.sales_open ? '' : `<p class="small muted" style="grid-column:1/-1">Online buying opens soon. To buy now, email <a href="mailto:${esc(site.contact)}">${esc(site.contact)}</a>.</p>`);
-  document.querySelectorAll('[data-p]').forEach((b) => (b.onclick = () => open(b.dataset.p)));
+  document.querySelectorAll('#plans [data-c]').forEach((b) => (b.onclick = () => { cycle = b.dataset.c; open(p.code); }));
 };
 Promise.all([fetch('/api/plans').then((r) => r.json()), fetch('/api/site').then((r) => r.json()).catch(() => site)]).then(([d, s]) => { plans = d; site = s; draw(); });
-document.querySelectorAll('.cycle button').forEach((b) => (b.onclick = () => { cycle = b.dataset.c; document.querySelectorAll('.cycle button').forEach((x) => x.classList.toggle('on', x === b)); draw(); }));
-function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get ${chosen.name}`; $('#sPlan').textContent = site.mode === 'manual' ? `${cycle === 'lifetime' ? money(chosen.lifetime_price) + ' once (lifetime)' : money(chosen.monthly_price) + ' for 30 days'} · you'll see how to pay on the next screen; your license key is ready once we confirm your payment` : `${cycle === 'lifetime' ? money(chosen.lifetime_price) + ' once (lifetime)' : money(chosen.monthly_price) + ' for 30 days'} · your license is ready right after payment`;
+function open(code) { chosen = plans.find((p) => p.code === code); $('#sTitle').textContent = `Get Zynverix POS · ${cycle === 'lifetime' ? 'one-time' : 'monthly'}`; $('#sPlan').textContent = site.mode === 'manual' ? `${cycle === 'lifetime' ? money(chosen.lifetime_price) + ' once (lifetime)' : money(chosen.monthly_price) + ' for 30 days'} · you'll see how to pay on the next screen; your license key is ready once we confirm your payment` : `${cycle === 'lifetime' ? money(chosen.lifetime_price) + ' once (lifetime)' : money(chosen.monthly_price) + ' for 30 days'} · your license is ready right after payment`;
   $('#signup').classList.remove('hidden'); $('#signForm').name.focus(); }
 $('#sClose').onclick = () => $('#signup').classList.add('hidden');
 $('#signForm').onsubmit = async (e) => {
