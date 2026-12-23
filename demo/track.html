@@ -1789,7 +1789,7 @@ window.DEMO = true;
       raw('UPDATE wh_moves SET created_at=? WHERE id>?', ts, m); raw('UPDATE transfers SET sent_at=?, received_at=CASE WHEN received_at IS NULL THEN NULL ELSE ? END WHERE id>?', ts, ts, t);
       return r;
     };
-    const send = (from, to, mat, qty, got) => { const t = A('POST', '/api/transfers', { from_location_id: LOC[from], to_location_id: LOC[to], wh_item_id: MAT[mat], qty });
+    const send = (from, to, mat, qty, got) => { if (!(qty > 0)) return; let t; try { t = A('POST', '/api/transfers', { from_location_id: LOC[from], to_location_id: LOC[to], wh_item_id: MAT[mat], qty }); } catch { return; } // store ran short: skip
       A('POST', `/api/transfers/${t.id}/receive`, { qty_received: got ?? qty, note: got != null && got < qty ? 'short on arrival' : null }); };
     const buy = (loc, mat, qty, cost, supplier) => A('POST', '/api/stock/in', { location_id: LOC[loc], wh_item_id: MAT[mat], qty, unit_cost: cost, supplier });
     const startDay = Math.max(1, todayN - 20);
@@ -1823,22 +1823,22 @@ window.DEMO = true;
         const lines = Array.from({ length: 1 + Math.floor(R() * 3) }, () => ({ item_id: 1 + Math.floor(R() * menu.length), qty: 1 + Math.floor(R() * 2) }));
         const uniq = Object.values(lines.reduce((a, l) => ((a[l.item_id] = a[l.item_id] ? { ...l, qty: a[l.item_id].qty + l.qty } : l), a), {}));
         const ts = stamp(d, 12 + Math.floor(R() * 10), Math.floor(R() * 60));
-        const o = at(ts, () => A('POST', '/api/orders', { order_type: type, table_no: type === 'dine_in' ? 1 + (k % 10) : null, customer_name: type === 'dine_in' ? null : pick(['Usman', 'Sara', 'Ahmed', 'Ayesha', 'Zain', 'Hina']),
-          customer_phone: type === 'delivery' ? '0321-55' + (10000 + Math.floor(R() * 89999)) : null, customer_address: type === 'delivery' ? `House ${1 + Math.floor(R() * 200)}, DHA Phase 5` : null, items: uniq.map(withMods) }));
+        let o; try { o = at(ts, () => A('POST', '/api/orders', { order_type: type, table_no: type === 'dine_in' ? 1 + (k % 10) : null, customer_name: type === 'dine_in' ? null : pick(['Usman', 'Sara', 'Ahmed', 'Ayesha', 'Zain', 'Hina']),
+          customer_phone: type === 'delivery' ? '0321-55' + (10000 + Math.floor(R() * 89999)) : null, customer_address: type === 'delivery' ? `House ${1 + Math.floor(R() * 200)}, DHA Phase 5` : null, items: uniq.map(withMods) })); } catch { continue; } // the kitchen ran short that day: skip this order
         const method = pick(['cash', 'cash', 'cash', 'card', 'online']);
         A('POST', `/api/orders/${o.id}/pay`, { method });
         backdate('orders', o.id, ts, true);
       }
-      if (d % 6 === 0) at(stamp(d, 22, 0), () => A('POST', '/api/stock/waste', { location_id: LOC.fryer, wh_item_id: MAT.mar, qty: 1, note: 'Dropped / spoiled' }));
+      if (d % 6 === 0) try { at(stamp(d, 22, 0), () => A('POST', '/api/stock/waste', { location_id: LOC.fryer, wh_item_id: MAT.mar, qty: 1, note: 'Dropped / spoiled' })); } catch { /* nothing left to waste */ }
     }
     // earlier today: a few paid bills so the live view and dashboard have today's numbers
     for (let k = 6; k >= 1; k--) {
       const t = new Date(now.getTime() - k * 25 * 60000); if (t.getDate() !== todayN) continue;
       const ts = stamp(todayN, t.getHours(), t.getMinutes());
       const type = pick(['dine_in', 'takeaway', 'delivery']);
-      const o = at(ts, () => A('POST', '/api/orders', { order_type: type, table_no: type === 'dine_in' ? 8 : null, customer_name: type === 'dine_in' ? null : pick(['Usman', 'Sara', 'Zain']),
+      let o; try { o = at(ts, () => A('POST', '/api/orders', { order_type: type, table_no: type === 'dine_in' ? 8 : null, customer_name: type === 'dine_in' ? null : pick(['Usman', 'Sara', 'Zain']),
         customer_phone: type === 'delivery' ? '0321-5512345' : null, customer_address: type === 'delivery' ? 'House 7, DHA Phase 5' : null,
-        items: [{ item_id: 1 + Math.floor(R() * menu.length), qty: 1 }, { item_id: 11, qty: 1 }].map(withMods) }));
+        items: [{ item_id: 1 + Math.floor(R() * menu.length), qty: 1 }, { item_id: 11, qty: 1 }].map(withMods) })); } catch { continue; }
       A('POST', `/api/orders/${o.id}/pay`, { method: pick(['cash', 'card']) });
       backdate('orders', o.id, ts, true);
     }

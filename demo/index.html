@@ -408,6 +408,18 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 .login-logo{width:84px;height:84px;object-fit:contain;border-radius:18px}
 .countdown{display:flex;align-items:baseline;gap:8px;margin:12px 0 6px}.countdown b{font-size:42px;line-height:1;color:var(--brand)}.countdown span{color:var(--muted);font-weight:600}
 .lmeter{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-bottom:10px}.lmeter span{display:block;height:100%;background:var(--brand);border-radius:99px}
+/* cash notes (Pakistani rupee notes, colours close to the real notes) */
+.notes-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);margin-top:6px}
+.linkbtn{background:none;border:0;color:var(--brand);font:inherit;font-weight:700;cursor:pointer;padding:0}
+.notes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.note{position:relative;border:0;border-radius:10px;padding:14px 6px;font-family:inherit;font-size:20px;font-weight:800;line-height:1;color:#fff;cursor:pointer;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25),0 2px 0 rgba(0,0,0,.15);transition:transform .08s}
+.note small{font-size:11px;font-weight:700;opacity:.85;margin-right:3px}.note:active{transform:scale(.95)}
+.note.on{outline:3px solid var(--text);outline-offset:1px}
+.note i{position:absolute;top:-9px;right:-6px;background:#111;color:#fff;font-size:13px;font-weight:800;line-height:1;font-style:normal;padding:4px 7px;border-radius:99px;border:2px solid #fff}
+.n10{background:#8a6d3b}.n20{background:#c66a1b}.n50{background:#7b4a9c}.n100{background:#c23b3b}.n500{background:#2f8a4e}.n1000{background:#2f5fa8}.n5000{background:#a8842a;grid-column:span 2}
+.chgbox{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-radius:12px;background:var(--line)}
+.chgbox.ok{background:#e3f8ee}.chgbox.ok .change{color:#127a47}.chgbox.short{background:#fde8e8}.chgbox.short .change{color:#b42318}
+.chgbox .change{font-size:28px}
 
 .demo-bar{position:fixed;right:12px;bottom:12px;z-index:30;background:#fff8d6;border:1px solid #f1dc78;color:#5a4500;
 padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 24px)}
@@ -2325,7 +2337,7 @@ window.DEMO = true;
       raw('UPDATE wh_moves SET created_at=? WHERE id>?', ts, m); raw('UPDATE transfers SET sent_at=?, received_at=CASE WHEN received_at IS NULL THEN NULL ELSE ? END WHERE id>?', ts, ts, t);
       return r;
     };
-    const send = (from, to, mat, qty, got) => { const t = A('POST', '/api/transfers', { from_location_id: LOC[from], to_location_id: LOC[to], wh_item_id: MAT[mat], qty });
+    const send = (from, to, mat, qty, got) => { if (!(qty > 0)) return; let t; try { t = A('POST', '/api/transfers', { from_location_id: LOC[from], to_location_id: LOC[to], wh_item_id: MAT[mat], qty }); } catch { return; } // store ran short: skip
       A('POST', `/api/transfers/${t.id}/receive`, { qty_received: got ?? qty, note: got != null && got < qty ? 'short on arrival' : null }); };
     const buy = (loc, mat, qty, cost, supplier) => A('POST', '/api/stock/in', { location_id: LOC[loc], wh_item_id: MAT[mat], qty, unit_cost: cost, supplier });
     const startDay = Math.max(1, todayN - 20);
@@ -2359,22 +2371,22 @@ window.DEMO = true;
         const lines = Array.from({ length: 1 + Math.floor(R() * 3) }, () => ({ item_id: 1 + Math.floor(R() * menu.length), qty: 1 + Math.floor(R() * 2) }));
         const uniq = Object.values(lines.reduce((a, l) => ((a[l.item_id] = a[l.item_id] ? { ...l, qty: a[l.item_id].qty + l.qty } : l), a), {}));
         const ts = stamp(d, 12 + Math.floor(R() * 10), Math.floor(R() * 60));
-        const o = at(ts, () => A('POST', '/api/orders', { order_type: type, table_no: type === 'dine_in' ? 1 + (k % 10) : null, customer_name: type === 'dine_in' ? null : pick(['Usman', 'Sara', 'Ahmed', 'Ayesha', 'Zain', 'Hina']),
-          customer_phone: type === 'delivery' ? '0321-55' + (10000 + Math.floor(R() * 89999)) : null, customer_address: type === 'delivery' ? `House ${1 + Math.floor(R() * 200)}, DHA Phase 5` : null, items: uniq.map(withMods) }));
+        let o; try { o = at(ts, () => A('POST', '/api/orders', { order_type: type, table_no: type === 'dine_in' ? 1 + (k % 10) : null, customer_name: type === 'dine_in' ? null : pick(['Usman', 'Sara', 'Ahmed', 'Ayesha', 'Zain', 'Hina']),
+          customer_phone: type === 'delivery' ? '0321-55' + (10000 + Math.floor(R() * 89999)) : null, customer_address: type === 'delivery' ? `House ${1 + Math.floor(R() * 200)}, DHA Phase 5` : null, items: uniq.map(withMods) })); } catch { continue; } // the kitchen ran short that day: skip this order
         const method = pick(['cash', 'cash', 'cash', 'card', 'online']);
         A('POST', `/api/orders/${o.id}/pay`, { method });
         backdate('orders', o.id, ts, true);
       }
-      if (d % 6 === 0) at(stamp(d, 22, 0), () => A('POST', '/api/stock/waste', { location_id: LOC.fryer, wh_item_id: MAT.mar, qty: 1, note: 'Dropped / spoiled' }));
+      if (d % 6 === 0) try { at(stamp(d, 22, 0), () => A('POST', '/api/stock/waste', { location_id: LOC.fryer, wh_item_id: MAT.mar, qty: 1, note: 'Dropped / spoiled' })); } catch { /* nothing left to waste */ }
     }
     // earlier today: a few paid bills so the live view and dashboard have today's numbers
     for (let k = 6; k >= 1; k--) {
       const t = new Date(now.getTime() - k * 25 * 60000); if (t.getDate() !== todayN) continue;
       const ts = stamp(todayN, t.getHours(), t.getMinutes());
       const type = pick(['dine_in', 'takeaway', 'delivery']);
-      const o = at(ts, () => A('POST', '/api/orders', { order_type: type, table_no: type === 'dine_in' ? 8 : null, customer_name: type === 'dine_in' ? null : pick(['Usman', 'Sara', 'Zain']),
+      let o; try { o = at(ts, () => A('POST', '/api/orders', { order_type: type, table_no: type === 'dine_in' ? 8 : null, customer_name: type === 'dine_in' ? null : pick(['Usman', 'Sara', 'Zain']),
         customer_phone: type === 'delivery' ? '0321-5512345' : null, customer_address: type === 'delivery' ? 'House 7, DHA Phase 5' : null,
-        items: [{ item_id: 1 + Math.floor(R() * menu.length), qty: 1 }, { item_id: 11, qty: 1 }].map(withMods) }));
+        items: [{ item_id: 1 + Math.floor(R() * menu.length), qty: 1 }, { item_id: 11, qty: 1 }].map(withMods) })); } catch { continue; }
       A('POST', `/api/orders/${o.id}/pay`, { method: pick(['cash', 'card']) });
       backdate('orders', o.id, ts, true);
     }
@@ -6465,20 +6477,29 @@ async function payFlow(o) {
     html: `<div class="row-between"><span>Total to pay</span><b style="font-size:22px" id="payTotal">${money(o.total)}</b></div><div class="muted small" id="payTax"></div>
       <input type="hidden" name="method" value="cash">
       <div class="paybtns">${['cash', 'card', 'online', 'split'].map((m) => `<button type="button" data-m="${m}" class="${m === 'cash' ? 'active' : ''}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
-      <label data-for="cash">Cash received from customer<input name="cash_received" type="number" min="0" step="1" placeholder="${o.total}"></label>
-      <div data-for="cash" class="quick" id="quick"></div>
-      <div data-for="cash" class="row-between"><span class="muted">Change to give back</span><span class="change" id="chg">—</span></div>
+      <div data-for="cash" class="notes-head"><span>Tap the notes the customer gives</span><span><button type="button" class="linkbtn" id="nExact">Exact amount</button> · <button type="button" class="linkbtn" id="nClear">Clear</button></span></div>
+      <div data-for="cash" class="notes">${[10, 20, 50, 100, 500, 1000, 5000].map((v) => `<button type="button" class="note n${v}" data-note="${v}"><small>Rs</small>${fmt(v)}<i hidden></i></button>`).join('')}</div>
+      <label data-for="cash">Cash received<input name="cash_received" type="number" min="0" step="1" placeholder="Tap notes or type"></label>
+      <div data-for="cash" class="chgbox" id="chgBox"><span id="chgLbl">Change to give back</span><b class="change" id="chg">—</b></div>
       <label data-for="split" class="hidden">Cash part (the rest goes on card)<input name="paid_cash" type="number" min="0" step="1"></label>
       <div data-for="split" class="row-between hidden"><span class="muted">On card</span><b id="cardPart">—</b></div>
       <label data-for="card online" class="hidden">Slip / transaction number (optional)<input name="reference"></label>`,
     onRender(f) {
-      const quick = () => { $('#quick', f).innerHTML = [...new Set([Math.ceil(tot / 100) * 100, Math.ceil(tot / 500) * 500, Math.ceil(tot / 1000) * 1000, 5000].filter((v) => v >= tot))].slice(0, 4).map((v) => `<button type="button" data-q="${v}">${fmt(v)}</button>`).join('');
-        $$('[data-q]', f).forEach((b) => (b.onclick = () => { f.cash_received.value = b.dataset.q; upd(); })); };
+      let given = {}; // notes tapped: { 5000: 1, 100: 2 }
+      const showNotes = () => $$('[data-note]', f).forEach((b) => { const n = given[b.dataset.note] || 0, i = $('i', b); i.hidden = !n; i.textContent = '×' + n; b.classList.toggle('on', !!n); });
+      $$('[data-note]', f).forEach((b) => (b.onclick = () => { given[b.dataset.note] = (given[b.dataset.note] || 0) + 1;
+        f.cash_received.value = Object.entries(given).reduce((a, [v, n]) => a + v * n, 0); showNotes(); upd(); }));
+      $('#nExact', f).onclick = () => { given = {}; f.cash_received.value = Math.ceil(tot); showNotes(); upd(); };
+      $('#nClear', f).onclick = () => { given = {}; f.cash_received.value = ''; showNotes(); upd(); f.cash_received.focus(); };
+      const quick = () => {};
       const upd = () => {
         $$('[data-for]', f).forEach((el) => el.classList.toggle('hidden', !el.dataset.for.split(' ').includes(method)));
         $('#payTotal', f).textContent = money(tot);
         const rec = Number(f.cash_received.value);
-        $('#chg', f).textContent = f.cash_received.value ? (rec >= tot ? money(rec - tot) : 'not enough') : '—';
+        const has = f.cash_received.value !== '', short = has && rec < tot;
+        $('#chgLbl', f).textContent = short ? 'Still to collect' : 'Change to give back';
+        $('#chg', f).textContent = has ? money(Math.abs(rec - tot)) : '—';
+        $('#chgBox', f).className = 'chgbox' + (short ? ' short' : has ? ' ok' : '');
         $('#cardPart', f).textContent = money(Math.max(0, tot - (Number(f.paid_cash.value) || 0)));
       };
       $$('.paybtns button', f).forEach((b) => (b.onclick = guard(async () => {
@@ -6486,7 +6507,7 @@ async function payFlow(o) {
         const q = await api('GET', `/api/orders/${o.id}/quote?method=${method}`);
         tot = q.total; $('#payTax', f).textContent = q.total !== o.total ? `Tax ${q.tax_rate}% for ${method} payment` : ''; quick(); upd();
       })));
-      f.cash_received.oninput = upd; f.paid_cash.oninput = upd; quick(); upd();
+      f.cash_received.oninput = () => { given = {}; showNotes(); upd(); }; f.paid_cash.oninput = upd; quick(); upd();
       setTimeout(() => f.cash_received.focus(), 0);
     },
   });

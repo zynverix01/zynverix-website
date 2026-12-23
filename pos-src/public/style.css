@@ -403,3 +403,15 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 .login-logo{width:84px;height:84px;object-fit:contain;border-radius:18px}
 .countdown{display:flex;align-items:baseline;gap:8px;margin:12px 0 6px}.countdown b{font-size:42px;line-height:1;color:var(--brand)}.countdown span{color:var(--muted);font-weight:600}
 .lmeter{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin-bottom:10px}.lmeter span{display:block;height:100%;background:var(--brand);border-radius:99px}
+/* cash notes (Pakistani rupee notes, colours close to the real notes) */
+.notes-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);margin-top:6px}
+.linkbtn{background:none;border:0;color:var(--brand);font:inherit;font-weight:700;cursor:pointer;padding:0}
+.notes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.note{position:relative;border:0;border-radius:10px;padding:14px 6px;font-family:inherit;font-size:20px;font-weight:800;line-height:1;color:#fff;cursor:pointer;box-shadow:inset 0 0 0 2px rgba(255,255,255,.25),0 2px 0 rgba(0,0,0,.15);transition:transform .08s}
+.note small{font-size:11px;font-weight:700;opacity:.85;margin-right:3px}.note:active{transform:scale(.95)}
+.note.on{outline:3px solid var(--text);outline-offset:1px}
+.note i{position:absolute;top:-9px;right:-6px;background:#111;color:#fff;font-size:13px;font-weight:800;line-height:1;font-style:normal;padding:4px 7px;border-radius:99px;border:2px solid #fff}
+.n10{background:#8a6d3b}.n20{background:#c66a1b}.n50{background:#7b4a9c}.n100{background:#c23b3b}.n500{background:#2f8a4e}.n1000{background:#2f5fa8}.n5000{background:#a8842a;grid-column:span 2}
+.chgbox{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-radius:12px;background:var(--line)}
+.chgbox.ok{background:#e3f8ee}.chgbox.ok .change{color:#127a47}.chgbox.short{background:#fde8e8}.chgbox.short .change{color:#b42318}
+.chgbox .change{font-size:28px}

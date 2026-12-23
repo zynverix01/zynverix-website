@@ -1728,20 +1728,29 @@ async function payFlow(o) {
     html: `<div class="row-between"><span>Total to pay</span><b style="font-size:22px" id="payTotal">${money(o.total)}</b></div><div class="muted small" id="payTax"></div>
       <input type="hidden" name="method" value="cash">
       <div class="paybtns">${['cash', 'card', 'online', 'split'].map((m) => `<button type="button" data-m="${m}" class="${m === 'cash' ? 'active' : ''}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div>
-      <label data-for="cash">Cash received from customer<input name="cash_received" type="number" min="0" step="1" placeholder="${o.total}"></label>
-      <div data-for="cash" class="quick" id="quick"></div>
-      <div data-for="cash" class="row-between"><span class="muted">Change to give back</span><span class="change" id="chg">—</span></div>
+      <div data-for="cash" class="notes-head"><span>Tap the notes the customer gives</span><span><button type="button" class="linkbtn" id="nExact">Exact amount</button> · <button type="button" class="linkbtn" id="nClear">Clear</button></span></div>
+      <div data-for="cash" class="notes">${[10, 20, 50, 100, 500, 1000, 5000].map((v) => `<button type="button" class="note n${v}" data-note="${v}"><small>Rs</small>${fmt(v)}<i hidden></i></button>`).join('')}</div>
+      <label data-for="cash">Cash received<input name="cash_received" type="number" min="0" step="1" placeholder="Tap notes or type"></label>
+      <div data-for="cash" class="chgbox" id="chgBox"><span id="chgLbl">Change to give back</span><b class="change" id="chg">—</b></div>
       <label data-for="split" class="hidden">Cash part (the rest goes on card)<input name="paid_cash" type="number" min="0" step="1"></label>
       <div data-for="split" class="row-between hidden"><span class="muted">On card</span><b id="cardPart">—</b></div>
       <label data-for="card online" class="hidden">Slip / transaction number (optional)<input name="reference"></label>`,
     onRender(f) {
-      const quick = () => { $('#quick', f).innerHTML = [...new Set([Math.ceil(tot / 100) * 100, Math.ceil(tot / 500) * 500, Math.ceil(tot / 1000) * 1000, 5000].filter((v) => v >= tot))].slice(0, 4).map((v) => `<button type="button" data-q="${v}">${fmt(v)}</button>`).join('');
-        $$('[data-q]', f).forEach((b) => (b.onclick = () => { f.cash_received.value = b.dataset.q; upd(); })); };
+      let given = {}; // notes tapped: { 5000: 1, 100: 2 }
+      const showNotes = () => $$('[data-note]', f).forEach((b) => { const n = given[b.dataset.note] || 0, i = $('i', b); i.hidden = !n; i.textContent = '×' + n; b.classList.toggle('on', !!n); });
+      $$('[data-note]', f).forEach((b) => (b.onclick = () => { given[b.dataset.note] = (given[b.dataset.note] || 0) + 1;
+        f.cash_received.value = Object.entries(given).reduce((a, [v, n]) => a + v * n, 0); showNotes(); upd(); }));
+      $('#nExact', f).onclick = () => { given = {}; f.cash_received.value = Math.ceil(tot); showNotes(); upd(); };
+      $('#nClear', f).onclick = () => { given = {}; f.cash_received.value = ''; showNotes(); upd(); f.cash_received.focus(); };
+      const quick = () => {};
       const upd = () => {
         $$('[data-for]', f).forEach((el) => el.classList.toggle('hidden', !el.dataset.for.split(' ').includes(method)));
         $('#payTotal', f).textContent = money(tot);
         const rec = Number(f.cash_received.value);
-        $('#chg', f).textContent = f.cash_received.value ? (rec >= tot ? money(rec - tot) : 'not enough') : '—';
+        const has = f.cash_received.value !== '', short = has && rec < tot;
+        $('#chgLbl', f).textContent = short ? 'Still to collect' : 'Change to give back';
+        $('#chg', f).textContent = has ? money(Math.abs(rec - tot)) : '—';
+        $('#chgBox', f).className = 'chgbox' + (short ? ' short' : has ? ' ok' : '');
         $('#cardPart', f).textContent = money(Math.max(0, tot - (Number(f.paid_cash.value) || 0)));
       };
       $$('.paybtns button', f).forEach((b) => (b.onclick = guard(async () => {
@@ -1749,7 +1758,7 @@ async function payFlow(o) {
         const q = await api('GET', `/api/orders/${o.id}/quote?method=${method}`);
         tot = q.total; $('#payTax', f).textContent = q.total !== o.total ? `Tax ${q.tax_rate}% for ${method} payment` : ''; quick(); upd();
       })));
-      f.cash_received.oninput = upd; f.paid_cash.oninput = upd; quick(); upd();
+      f.cash_received.oninput = () => { given = {}; showNotes(); upd(); }; f.paid_cash.oninput = upd; quick(); upd();
       setTimeout(() => f.cash_received.focus(), 0);
     },
   });
