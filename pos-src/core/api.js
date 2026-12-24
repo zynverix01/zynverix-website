@@ -629,7 +629,7 @@
       if (!id) { id = 'PC-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)); S('INSERT INTO settings(key,value) VALUES(?,?)').run('install_id', id); }
       return id;
     };
-    const verifyHere = (key) => { const p = opts.verifyLicense(key); if (p.device_id && p.device_id !== installId()) throw new Error('This license key belongs to another PC'); return p; };
+    const verifyHere = (key) => { const p = opts.verifyLicense(key); if (p.purpose) throw new Error('That is not a license key'); if (p.device_id && p.device_id !== installId()) throw new Error('This license key belongs to another PC'); return p; };
     function licenseState() {
       const s = {}; S(`SELECT key, value FROM settings WHERE key IN ('license_key','trial_started','license_revoked','license_checked_at')`).all().forEach((r) => (s[r.key] = r.value));
       const day = 86400000, now = Date.now();
@@ -1630,7 +1630,17 @@
         .map((j) => { const k = kotView(j.kot_id); return { ...j, text: k ? kotText(k, !!j.copy_of) : '' }; }),
       mark: (id, status, error) => S(`UPDATE print_jobs SET status=?, attempts=attempts+1, error=?, updated_at=datetime('now','localtime') WHERE id=?`).run(status, error || null, id),
     };
-    return { handle, HttpError, printQueue, pra: { jobs: praJobs, result: praResult }, license: { state: licenseState, set: setLicense, installId, revoked: (v) => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_revoked', v ? '1' : '0'), checked: () => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_checked_at', nowIso()) }, constants: { ROLES, ORDER_TYPES, PAY_METHODS, BOARD_STATUSES, EXPENSE_CATS } };
+    // forgot owner password: only called by the server after Zynverix confirmed the owner (signed reset pass for this PC)
+    const owners = () => S(`SELECT id, username, full_name FROM users WHERE role='admin' AND active=1 ORDER BY id`).all();
+    const ownerReset = (username, password) => {
+      const u = S(`SELECT * FROM users WHERE role='admin' AND active=1 AND username=?`).get(String(username || '').trim().toLowerCase());
+      if (!u) fail('Choose the owner login to reset');
+      if (String(password || '').length < 6) fail('Choose a password of at least 6 characters');
+      S('UPDATE users SET password_hash=? WHERE id=?').run(opts.hashPassword(String(password)), u.id);
+      audit(null, 'owner_password_reset', 'user', u.id, { username: u.username, via: 'Zynverix account' });
+      return { username: u.username, full_name: u.full_name };
+    };
+    return { handle, HttpError, printQueue, owner: { list: owners, reset: ownerReset }, pra: { jobs: praJobs, result: praResult }, license: { state: licenseState, set: setLicense, installId, revoked: (v) => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_revoked', v ? '1' : '0'), checked: () => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_checked_at', nowIso()) }, constants: { ROLES, ORDER_TYPES, PAY_METHODS, BOARD_STATUSES, EXPENSE_CATS } };
   }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { createApi };

@@ -108,6 +108,30 @@ const loginUI = (() => {
   };
   $('#lgBack').onclick = () => show();
   $('#lgManual').onclick = () => pass(null);
+  // owner forgot the password: Zynverix account sign-in, or a code for the account's mobile number
+  {
+    let c = null, pollT = null;
+    const card = (on) => { $('#loginForm').classList.toggle('hidden', on); $('#fpCard').classList.toggle('hidden', !on); };
+    const step = (id) => ['fpStart', 'fpWait', 'fpCode', 'fpNew'].forEach((x) => $('#' + x).classList.toggle('hidden', x !== id));
+    const err = (m) => { $('#fpErr').textContent = m || ''; };
+    const call = async (method, url, body) => { const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong'); return d; };
+    const begin = async () => { if (!c) { const d = await call('POST', '/api/public/owner-reset/start'); c = d.code; $('#fpLink').href = d.url; begin.d = d; } return begin.d; };
+    const approved = (d) => { clearInterval(pollT); $('#fpUser').innerHTML = d.owners.map((o) => `<option value="${esc(o.username)}">${esc(o.full_name)} (${esc(o.username)})</option>`).join(''); step('fpNew'); $('#fpPw').focus(); };
+    $('#lgForgot').onclick = () => { if (window.DEMO) return toast('In the demo the owner logs in as admin / admin123', true); c = null; err(); step('fpStart'); card(true); };
+    $('#fpBack').onclick = () => { clearInterval(pollT); card(false); };
+    $('#fpAcct').onclick = async () => { err(); try { const d = await begin(); window.open(d.url, '_blank'); step('fpWait');
+      clearInterval(pollT); pollT = setInterval(async () => { try { const r = await call('GET', '/api/public/owner-reset/poll?c=' + c); if (r.status === 'approved') approved(r); } catch (e) { clearInterval(pollT); err(e.message); step('fpStart'); } }, 2500);
+    } catch (e) { err(e.message); } };
+    $('#fpSms').onclick = async () => { err(); try { await begin(); const d = await call('POST', '/api/public/owner-reset/otp', { c });
+      $('#fpCodeMsg').innerHTML = d.sent === false ? `We could not send the email right now. Contact Zynverix and we will give you the code. It works for 30 minutes.`
+        : `We emailed a 6-digit code to <b>${esc(d.email_hint)}</b>, the email of your Zynverix account. Check your inbox (and spam), then type it here. It works for 30 minutes.`;
+      step('fpCode'); $('#fpOtp').focus(); } catch (e) { err(e.message); } };
+    $('#fpOtpGo').onclick = async () => { err(); try { approved(await call('POST', '/api/public/owner-reset/verify', { c, otp: $('#fpOtp').value })); } catch (e) { err(e.message); } };
+    $('#fpSave').onclick = async () => { err(); if ($('#fpPw').value !== $('#fpPw2').value) return err('The two passwords are not the same');
+      try { const r = await call('POST', '/api/public/owner-reset/set', { c, username: $('#fpUser').value, password: $('#fpPw').value });
+        toast(`Password changed. Log in as ${r.full_name}.`); card(false); c = null; } catch (e) { err(e.message); } };
+  }
   return { show, user: () => (manual ? $('#lgUser').value : chosen?.username || '') };
 })();
 $('#loginForm').addEventListener('submit', async (e) => {
@@ -262,7 +286,7 @@ const wizard = (() => {
     if (step === 3 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
     if (step === 3 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
   };
-  const go = (n) => {
+  const go = (n) => { if (n === 3) pwNote();
     step = Math.max(0, Math.min(4, n)); $('#setupErr').textContent = '';
     panes.forEach((p, i) => p.classList.toggle('hidden', i !== step)); dots.forEach((d, i) => { d.classList.toggle('on', i === step); d.classList.toggle('done', i < step); });
     $('#wzBack').classList.toggle('invisible', step === 0); $('#wzNext').classList.toggle('hidden', step === 4 || (step === 0 && !conn && !offline)); $('#wzFinish').classList.toggle('hidden', step !== 4);
@@ -274,6 +298,10 @@ const wizard = (() => {
   };
   // step 1: sign up / sign in on zynverix.com (Google or email); this PC waits and then collects the license
   const connState = (html) => { const el = $('#wzConnState'); el.innerHTML = html; el.classList.remove('hidden'); };
+  const pwNote = () => { const n = $('#wzPwNote'); if (!n) return;
+    n.innerHTML = conn ? `🔑 If you ever forget this password, press <b>Owner forgot the password?</b> on the sign-in screen. A reset code is emailed to <b>${esc(conn.email)}</b>.`
+      : '⚠️ Write this password down. This PC is not linked to a Zynverix account yet, so a forgotten password can only be reset online after you sign in or activate a license key here.';
+    n.className = 'wz-note ' + (conn ? 'ok' : 'warn'); };
   const finishConnect = (d) => {
     conn = d; clearInterval(pollT); f.elements.license_key.value = d.license_key || '';
     if (!val('restaurant_name') && d.restaurant) f.elements.restaurant_name.value = d.restaurant;

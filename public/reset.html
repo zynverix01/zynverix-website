@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Reset owner password · Zynverix POS</title>
+<link rel="stylesheet" href="site.css"><link rel="icon" href="zynverix.svg">
+<style>
+body{background:radial-gradient(circle at 25% 15%,#4b2fe0,#17123a);min-height:100vh;display:grid;place-items:center;padding:16px}
+.box{width:min(440px,100%);background:#fff;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:14px;box-shadow:0 30px 80px rgba(0,0,0,.35)}
+.tabs2{display:grid;grid-template-columns:1fr 1fr;background:#f1effc;border-radius:12px;padding:4px}
+.tabs2 button{border:0;background:none;padding:9px;border-radius:9px;font:inherit;font-weight:700;color:#6b6790;cursor:pointer}
+.tabs2 button.on{background:#fff;color:#17123a;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.or{display:flex;align-items:center;gap:10px;color:#9a97b3;font-size:13px}.or::before,.or::after{content:"";flex:1;height:1px;background:#e5e3f2}
+.lic{display:flex;flex-direction:row;gap:12px;align-items:center;text-align:left;border:1.5px solid #e5e3f2;border-radius:12px;padding:12px;cursor:pointer}
+.lic input{width:auto}.lic:has(input:checked){border-color:#4b2fe0;background:#f6f4ff}
+.done{font-size:56px;text-align:center}
+#gbtn{min-height:44px;display:flex;justify-content:center}
+</style></head>
+<body><div class="box">
+  <div class="row" style="gap:10px"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:18px">Zynverix POS</b><div class="small muted" id="dev">Reset the owner password</div></div></div>
+  <section id="auth" class="hidden" style="display:flex;flex-direction:column;gap:14px">
+    <h2 style="margin:0">Sign in to reset</h2>
+    <p class="muted" style="margin:0">Sign in with the Zynverix account this restaurant uses. Then you can set a new owner password on the POS. Your orders and data stay as they are.</p>
+    <div id="gbtn"></div>
+    <div class="or" id="orline">or with email</div>
+    <form id="af" style="display:flex;flex-direction:column;gap:10px">
+      <label>Email<input name="email" type="email" required autocomplete="email"></label>
+      <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+      <button class="btn primary">Sign in</button>
+      <a class="small" id="fgt" href="/forgot.html">Forgot your account password?</a>
+    </form>
+  </section>
+  <section id="approve" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+    <h2 style="margin:0">Allow the reset?</h2>
+    <p class="muted" style="margin:0">Signed in as <b id="who"></b> · <a href="#" id="out">not you?</a></p>
+    <p style="margin:0">The POS on <b id="dev2"></b> will let you choose a new owner password.</p>
+    <button class="btn primary" id="go">Yes, allow the reset</button>
+  </section>
+  <section id="ok" class="hidden" style="display:flex;flex-direction:column;gap:10px;text-align:center">
+    <div class="done">✅</div><h2 style="margin:0">Done</h2>
+    <p class="muted">Go back to the Zynverix POS window and type your new password there. You can close this tab.</p>
+  </section>
+  <div class="err" id="err"></div>
+</div>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script>
+{
+const $ = (s) => document.querySelector(s);
+const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
+const c = new URLSearchParams(location.search).get('c') || '';
+$('#fgt').href = '/forgot.html?back=' + encodeURIComponent(location.pathname + location.search);
+const show = (id) => ['auth', 'approve', 'ok'].forEach((x) => $('#' + x).classList.toggle('hidden', x !== id));
+async function api(url, method = 'GET', body) {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(ls.get('zyn_session') ? { Authorization: 'Bearer ' + ls.get('zyn_session') } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(d.error || 'Something went wrong'); e.status = r.status; throw e; } return d;
+}
+const fail = (e) => { $('#err').textContent = e.message; };
+let device = '';
+async function afterLogin() { const a = await api('/api/account'); $('#who').textContent = a.customer.email; $('#dev2').textContent = device; $('#err').textContent = ''; show('approve'); }
+$('#af').onsubmit = async (e) => { e.preventDefault(); $('#err').textContent = '';
+  try { const r = await api('/api/account/login', 'POST', Object.fromEntries(new FormData(e.target).entries())); ls.set('zyn_session', r.token); await afterLogin(); } catch (err) { fail(err); } };
+$('#out').onclick = (e) => { e.preventDefault(); ls.set('zyn_session', null); show('auth'); };
+$('#go').onclick = async () => { $('#err').textContent = ''; $('#go').disabled = true;
+  try { await api('/api/reset/approve', 'POST', { c }); show('ok'); } catch (err) { fail(err); } finally { $('#go').disabled = false; } };
+window.onGoogle = async (resp) => { $('#err').textContent = '';
+  try { const r = await api('/api/account/google', 'POST', { credential: resp.credential }); ls.set('zyn_session', r.token); await afterLogin(); } catch (err) { fail(err); } };
+(async () => {
+  try { const info = await api('/api/reset/info?c=' + encodeURIComponent(c)); device = info.device; $('#dev').textContent = 'Reset owner password · ' + info.device; if (info.status !== 'pending') return show('ok'); }
+  catch (err) { return fail(err); }
+  const site = await api('/api/site').catch(() => ({}));
+  if (site.google_client_id) {
+    const init = () => { if (!window.google?.accounts?.id) return setTimeout(init, 200);
+      google.accounts.id.initialize({ client_id: site.google_client_id, callback: window.onGoogle });
+      google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', width: 320 }); };
+    init();
+  } else { $('#gbtn').classList.add('hidden'); $('#orline').classList.add('hidden'); }
+  if (ls.get('zyn_session')) { try { return await afterLogin(); } catch { ls.set('zyn_session', null); } }
+  show('auth');
+})();
+}
+</script></body></html>

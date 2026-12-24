@@ -26,7 +26,7 @@ td .btn{padding:6px 10px;min-height:32px;font-size:13px}
   <label>Email<input name="email" type="email" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label>
   <button class="btn primary">Log in</button><div class="err" id="lErr"></div></form></div>
 <div class="app hidden" id="app"><aside><div class="lg"><img src="zynverix.svg" alt="">Console</div>
-  <button data-v="overview" class="on">Overview</button><button data-v="licenses">Licenses</button><button data-v="customers">Customers</button><button data-v="payments">Payments</button>
+  <button data-v="overview" class="on">Overview</button><button data-v="licenses">Licenses</button><button data-v="customers">Customers</button><button data-v="payments">Payments</button><button data-v="resets">Password codes</button>
   <button data-v="plans">Plans & prices</button><button data-v="settings">Payment gateway</button><button id="out">Log out</button></aside><main id="main"></main></div>
 <div class="toast" id="toast"></div>
 <script>
@@ -49,6 +49,18 @@ $('#out').onclick = () => { ls.set('zyn_admin', null); showLogin(); };
 $$('aside [data-v]').forEach((b) => (b.onclick = () => { $$('aside [data-v]').forEach((x) => x.classList.toggle('on', x === b)); V[b.dataset.v](); }));
 const tile = (k, v, c = '') => `<div class="tile ${c}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
 const V = {};
+V.resets = guard(async () => {
+  const rows = await api('/api/admin/resets');
+  const wa = (r) => { const d = String(r.phone || '').replace(/\D/g, ''), n = d.startsWith('0') ? '92' + d.slice(1) : d;
+    return `https://wa.me/${n}?text=${encodeURIComponent(`Zynverix: your password reset code is ${r.otp}. It works for 30 minutes. Do not share it with anyone.`)}`; };
+  $('#main').innerHTML = `<h2>Password reset codes</h2>${''}
+    <div class="card small">When a customer forgets their POS owner password or their Zynverix account password and asks for a code, it is emailed to them automatically. The codes also show here as a backup: if an owner says the email did not arrive, check it is really them, then send the code by WhatsApp. Codes work for 30 minutes.</div>
+    <div class="card scroll"><table><thead><tr><th>Asked</th><th>Restaurant</th><th>Phone</th><th>Code</th><th>For</th><th>Status</th><th></th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td>${esc(r.otp_at.slice(0, 16))}</td><td><b>${esc(r.restaurant || '')}</b><div class="muted small">${esc(r.name || '')} · ${esc(r.email)}</div></td><td>${esc(r.phone)}</td>
+      <td><b style="font:800 18px ui-monospace,Consolas,monospace;letter-spacing:.1em">${r.live ? esc(r.otp) : '——'}</b></td><td class="small">${esc(r.what)}${r.device ? `<div class="muted">${esc(r.device)}</div>` : ''}</td>
+      <td>${r.status === 'used' ? '<span class="pill ok">used</span>' : r.live ? '<span class="pill warn">waiting</span>' : '<span class="pill">ran out</span>'}</td>
+      <td>${r.live && r.phone ? `<a class="btn" target="_blank" rel="noopener" href="${wa(r)}">Send on WhatsApp</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No requests yet.</td></tr>'}</tbody></table></div>`;
+});
 V.overview = guard(async () => {
   const d = await api('/api/admin/overview');
   $('#main').innerHTML = `<h2>Overview</h2>${d.pending ? `<div class="card" style="background:#fff3e0"><b>${d.pending} payment${d.pending > 1 ? 's' : ''} waiting for you to confirm.</b> Check your bank or wallet, then press <b>Mark paid</b> under Payments. <button class="btn" onclick="document.querySelector('[data-v=payments]').click()">Open payments</button></div>` : ''}${d.gateway === 'off' ? '<div class="card" style="background:#eef6ff"><b>Buying is switched off.</b> Visitors see the plans and can download the free trial. Turn on Test or Safepay under Payment gateway when you are ready to sell.</div>' : ''}${d.gateway === 'test' ? '<div class="card" style="background:#fff8e1"><b>Payments are in test mode.</b> No real money is taken. Add your Safepay keys under Payment gateway to go live.</div>' : ''}
@@ -125,6 +137,7 @@ V.settings = guard(async () => {
       <label>Safepay public API key<input name="safepay_api_key" value="${esc(s.safepay_api_key || '')}"></label>
       <label>Safepay secret key ${s.safepay_secret_set ? '(saved, leave empty to keep)' : ''}<input name="safepay_secret" type="password"></label>
       <label>Contact email shown to buyers<input name="contact_email" type="email" value="${esc(s.contact_email || '')}"></label>
+      <label style="grid-column:1/-1">Email sending: Hostinger Mail API token for info@zynverix.com (used for password reset codes) ${s.mail_ready ? '<span class="pill ok">set</span>' : '<span class="pill bad">not set</span>'}<input name="mail_token" type="password" autocomplete="off" placeholder="${s.mail_ready ? 'Leave empty to keep the current token' : 'Paste the token from hPanel → Emails → Agentic Mail → API access'}"></label>
       <label style="grid-column:1/-1">Google sign-in: OAuth client ID (from Google Cloud console; leave empty to hide the Google button)<input name="google_client_id" value="${esc(s.google_client_id || '')}" placeholder="1234567890-abc….apps.googleusercontent.com"></label>
       <label>WhatsApp number shown to buyers<input name="contact_whatsapp" value="${esc(s.contact_whatsapp || '')}" placeholder="+92 300 0000000"></label>
       <label style="grid-column:1/-1">How to pay (shown to buyers in bank transfer mode)<textarea name="manual_instructions" rows="6" placeholder="Bank: …&#10;Account title: …&#10;IBAN: …&#10;JazzCash / Easypaisa: 03xx-xxxxxxx (account name)">${esc(s.manual_instructions || '')}</textarea></label>

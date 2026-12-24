@@ -148,6 +148,30 @@ app.post('/api/public/license/activate', async (req, res) => { // only on the se
   try { const d = await exchangeKey(req.body?.code); res.json({ license_key: d.key, kind: d.kind, plan: d.plan, expires_at: d.expires_at }); }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
+// ---- forgot owner password ----
+// Zynverix confirms the owner (account sign-in, or a code for the account's mobile) and hands back a pass signed with the
+// license key for this PC only; with it the owner may set a new password for 15 minutes. Orders and data are untouched.
+const resetOk = new Map(); // reset code -> expiry (ms)
+const portalCall = async (path, body) => {
+  let r; try { r = await fetch(`${PORTAL_URL}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(12000) } : { signal: AbortSignal.timeout(12000) }); }
+  catch { const e = new Error('This PC needs internet to reset the password. Connect to the internet and try again.'); e.status = 503; throw e; }
+  const d = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(d.error || 'Zynverix could not be reached'); e.status = r.status === 404 ? 404 : 400; throw e; } return d;
+};
+const acceptPass = (c, pass) => {
+  const p = license.verify(pass, PUBLIC_KEY); // throws if not signed by Zynverix
+  if (p.purpose !== 'owner_reset' || p.device_id !== api.license.installId() || p.rid !== c || Date.parse(p.exp) < Date.now()) throw Object.assign(new Error('This reset is not for this PC'), { status: 400 });
+  resetOk.set(c, Date.parse(p.exp));
+};
+const send = (res, fn) => fn().then((d) => res.json(d)).catch((e) => res.status(e.status || 500).json({ error: e.message }));
+app.post('/api/public/owner-reset/start', (req, res) => send(res, () => portalCall('/api/reset/start', { device_id: api.license.installId(), device: `${require('os').hostname()} (Zynverix POS)` })));
+app.post('/api/public/owner-reset/otp', (req, res) => send(res, () => portalCall('/api/reset/otp', { c: String(req.body?.c || '') })));
+app.post('/api/public/owner-reset/verify', (req, res) => send(res, async () => { const c = String(req.body?.c || ''); const d = await portalCall('/api/reset/verify', { c, otp: req.body?.otp }); acceptPass(c, d.pass); return { status: 'approved', owners: api.owner.list() }; }));
+app.get('/api/public/owner-reset/poll', (req, res) => send(res, async () => { const c = String(req.query.c || '');
+  const d = await portalCall('/api/reset/poll?c=' + encodeURIComponent(c)); if (d.status !== 'approved') return { status: d.status };
+  acceptPass(c, d.pass); return { status: 'approved', owners: api.owner.list() }; }));
+app.post('/api/public/owner-reset/set', (req, res) => send(res, async () => { const c = String(req.body?.c || '');
+  if (!(resetOk.get(c) > Date.now())) throw Object.assign(new Error('The reset has run out. Start again.'), { status: 403 });
+  const u = api.owner.reset(req.body?.username, req.body?.password); resetOk.delete(c); return { ok: true, ...u }; }));
 // first-run sign in: link this PC to the owner's Zynverix account (Google or email) and collect the license.
 // Only while the POS is not set up yet.
 const setupOpen = () => api.handle('GET', '/api/public/setup', {}, null, null).needs_setup;

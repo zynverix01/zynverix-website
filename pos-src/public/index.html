@@ -49,6 +49,7 @@
       </div>
       <div class="wz-pane hidden" data-step="3">
         <h3>Your owner login</h3>
+        <div class="wz-note" id="wzPwNote"></div>
         <label>Your name *<input name="owner_name" required placeholder="e.g. Ahmed Khan"></label>
         <label>Username *<input name="username" required autocomplete="username" placeholder="e.g. ahmed"></label>
         <label>Password * (at least 6)<input name="password" type="password" required autocomplete="new-password"></label>
@@ -81,8 +82,29 @@
     </div>
     <div id="lgErr" class="err"></div>
     <button type="button" class="linkbtn small center" id="lgManual">Sign in with username instead</button>
+    <button type="button" class="linkbtn small center" id="lgForgot">Owner forgot the password?</button>
     <div class="muted small" id="lgHint"></div>
   </form>
+  <div id="fpCard" class="login-card hidden">
+    <button type="button" class="lg-back" id="fpBack">← Back to sign in</button>
+    <div class="lg-q">Reset the owner password</div>
+    <p class="muted small" style="margin:0">Prove you are the owner with your Zynverix account. Your orders, menu and reports are not touched.</p>
+    <div id="fpStart" class="fp-col">
+      <button type="button" class="btn primary block" id="fpAcct">Sign in with my Zynverix account</button>
+      <button type="button" class="btn block" id="fpSms">Email me a code</button>
+    </div>
+    <div id="fpWait" class="fp-col hidden"><p class="center"><span class="spin"></span> A sign-in page opened in your browser. Sign in there and press <b>Yes, allow the reset</b>. This screen continues by itself.</p>
+      <a class="linkbtn small center" id="fpLink" target="_blank" rel="noopener">Open the page again</a></div>
+    <div id="fpCode" class="fp-col hidden"><p class="small" id="fpCodeMsg"></p>
+      <input id="fpOtp" inputmode="numeric" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" style="font:800 24px ui-monospace,Consolas,monospace;letter-spacing:.3em;text-align:center">
+      <button type="button" class="btn primary block" id="fpOtpGo">Check code</button></div>
+    <div id="fpNew" class="fp-col hidden">
+      <label>Owner login<select id="fpUser"></select></label>
+      <label>New password<input id="fpPw" type="password" autocomplete="new-password" placeholder="At least 6 characters"></label>
+      <label>Type it again<input id="fpPw2" type="password" autocomplete="new-password"></label>
+      <button type="button" class="btn primary block" id="fpSave">Save new password</button></div>
+    <div id="fpErr" class="err"></div>
+  </div>
 </section>
 
 <!-- APP -->

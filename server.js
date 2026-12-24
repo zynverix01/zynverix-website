@@ -38,7 +38,10 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS connect_codes (code TEXT PRIMARY KEY, device TEXT, status TEXT NOT NULL DEFAULT 'pending', customer_id INTEGER, license_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')), approved_at TEXT);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')), who TEXT, action TEXT NOT NULL, ref TEXT, details TEXT);
-CREATE INDEX IF NOT EXISTS idx_pay_tracker ON payments(tracker);`);
+CREATE INDEX IF NOT EXISTS idx_pay_tracker ON payments(tracker);
+CREATE TABLE IF NOT EXISTS account_resets (customer_id INTEGER PRIMARY KEY, otp TEXT NOT NULL, otp_at TEXT NOT NULL DEFAULT (datetime('now')), tries INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS owner_resets (code TEXT PRIMARY KEY, customer_id INTEGER NOT NULL, device_id TEXT NOT NULL, device TEXT, status TEXT NOT NULL DEFAULT 'pending',
+  otp TEXT, otp_at TEXT, tries INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), approved_at TEXT);`);
 const Q = (sql) => db.prepare(sql);
 
 // ---------- helpers
@@ -326,6 +329,78 @@ app.post('/api/connect/start', limit(20), wrap((req) => {
 }));
 const connectRow = (code) => { const r = Q(`SELECT * FROM connect_codes WHERE code=? AND created_at > datetime('now', '-15 minutes')`).get(str(code).toUpperCase()); if (!r) throw new E('This sign-in link has expired. Start again from the POS.', 404); return r; };
 app.get('/api/connect/info', wrap((req) => { const r = connectRow(req.query.code); return { device: r.device, status: r.status }; }));
+// ---- email through Hostinger Mail API (sent from info@zynverix.com) ----
+const mailToken = () => process.env.ZYN_MAIL_TOKEN || getSet('mail_token') || '';
+async function sendMail(to, subject, text, html) {
+  const tok = mailToken(), box = process.env.ZYN_MAIL_MAILBOX || getSet('mail_mailbox') || 'ACb0f332841fd49f594228a6534046';
+  if (!tok) return false;
+  try {
+    const r = await fetch(`${process.env.ZYN_MAIL_API || 'https://api.mail.hostinger.com'}/api/v1/mailboxes/${encodeURIComponent(box)}/send`, { method: 'POST', signal: AbortSignal.timeout(15000),
+      headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ to: [to], displayName: 'Zynverix POS', subject, text, html }) });
+    if (!r.ok) { console.error('mail send failed', r.status, (await r.text()).slice(0, 200)); return false; }
+    return true;
+  } catch (e) { console.error('mail send failed', e.message); return false; }
+}
+const maskEmail = (e) => { const at = e.indexOf('@'); return e.slice(0, Math.min(2, at)) + '•••' + e.slice(at); };
+// ---- forgot owner password on a restaurant PC ----
+// The PC is found by its install id (the device a license key is active on). The owner proves who they are by signing in
+// to their Zynverix account, or with a 6-digit code emailed to the account's email address.
+// On success the PC gets a short-lived reset pass signed with the license key, so a fake server cannot unlock a POS.
+const maskPhone = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length >= 7 ? `${d.slice(0, 4)}-•••${d.slice(-4)}` : ''; };
+const resetRow = (code) => { const r = Q('SELECT * FROM owner_resets WHERE code=?').get(str(code)); if (!r) throw new E('This reset link is not valid. Start again from the POS.', 404);
+  if (Date.now() - Date.parse(r.created_at + 'Z') > 30 * 60000 && r.status !== 'used') throw new E('This reset link has run out. Start again from the POS.', 410); return r; };
+const resetPass = (r) => { Q(`UPDATE owner_resets SET status='used' WHERE code=?`).run(r.code);
+  return license.sign({ purpose: 'owner_reset', device_id: r.device_id, rid: r.code, exp: new Date(Date.now() + 15 * 60000).toISOString() }, PRIVATE_KEY); };
+app.post('/api/reset/start', limit(10), wrap((req) => {
+  const dev = str(req.body?.device_id); if (!dev) throw new E('Update Zynverix POS to use this');
+  const l = Q(`SELECT customer_id FROM licenses WHERE device_id=? ORDER BY activated_at DESC`).get(dev);
+  if (!l) throw new E('This PC is not linked to a Zynverix account, so it cannot be reset online. Contact Zynverix for help.', 404);
+  const c = Q('SELECT * FROM customers WHERE id=?').get(l.customer_id), code = crypto.randomBytes(16).toString('hex');
+  Q('INSERT INTO owner_resets(code, customer_id, device_id, device) VALUES (?,?,?,?)').run(code, c.id, dev, str(req.body?.device).slice(0, 80) || 'Restaurant PC');
+  const at = c.email.indexOf('@');
+  return { code, url: `${(getSet('site_url') || '').replace(/\/$/, '')}/reset.html?c=${code}`, email_hint: maskEmail(c.email) };
+}));
+app.get('/api/reset/info', limit(60), wrap((req) => { const r = resetRow(req.query.c); return { status: r.status, device: r.device }; }));
+app.post('/api/reset/approve', limit(20), wrap((req) => {
+  const c = asCustomer(req), r = resetRow(req.body?.c);
+  if (r.customer_id !== c.id) throw new E('This PC belongs to a different Zynverix account. Sign in with the account the restaurant uses.', 403);
+  if (r.status !== 'pending') throw new E('This reset was already used');
+  Q(`UPDATE owner_resets SET status='approved', approved_at=datetime('now') WHERE code=?`).run(r.code);
+  log(c.email, 'owner_reset_approved', r.code, { device: r.device }); return { ok: true };
+}));
+app.get('/api/reset/poll', limit(120), wrap((req) => { const r = resetRow(req.query.c);
+  if (r.status !== 'approved') return { status: r.status === 'used' ? 'used' : 'pending' };
+  return { status: 'approved', pass: resetPass(r) }; }));
+app.post('/api/reset/otp', limit(5), wrap(async (req) => {
+  const r = resetRow(req.body?.c); if (r.status !== 'pending') throw new E('This reset was already used');
+  const c = Q('SELECT * FROM customers WHERE id=?').get(r.customer_id);
+  if (r.otp_at && Date.now() - Date.parse(r.otp_at + 'Z') < 60000) return { email_hint: maskEmail(c.email), again: true };
+  const otp = String(crypto.randomInt(100000, 1000000));
+  Q(`UPDATE owner_resets SET otp=?, otp_at=datetime('now'), tries=0 WHERE code=?`).run(otp, r.code);
+  log(c.email, 'owner_reset_code_requested', r.code, {});
+  const sent = await sendMail(c.email, `${otp} is your Zynverix POS reset code`,
+    `Assalam o Alaikum${c.name ? ' ' + c.name : ''},\n\nYour code to reset the owner password of Zynverix POS${c.restaurant ? ' at ' + c.restaurant : ''} is:\n\n${otp}\n\nType it on the POS screen. It works for 30 minutes.\nIf you did not ask for this, ignore this email; nothing changes.\n\nZynverix · pos.zynverix.com`,
+    `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;color:#17123a"><h2 style="margin:0 0 8px">Reset your owner password</h2>
+     <p>Assalam o Alaikum${c.name ? ' ' + String(c.name).replace(/[<>&"]/g, '') : ''}, here is your code for Zynverix POS${c.restaurant ? ' at <b>' + String(c.restaurant).replace(/[<>&"]/g, '') + '</b>' : ''}:</p>
+     <div style="font:800 34px monospace;letter-spacing:8px;background:#f6f4ff;border:2px dashed #c9c0ff;border-radius:12px;padding:16px;text-align:center">${otp}</div>
+     <p>Type it on the POS screen. It works for 30 minutes.</p><p style="color:#6b6790;font-size:13px">If you did not ask for this, ignore this email. Nothing changes.</p>
+     <p style="color:#6b6790;font-size:13px">Zynverix · pos.zynverix.com</p></div>`);
+  if (!sent) notify(`Password reset code for ${c.restaurant || c.email} (email could not be sent)`, { restaurant: c.restaurant || '', email: c.email, phone: c.phone || '', code: otp });
+  return { email_hint: maskEmail(c.email), sent };
+}));
+app.post('/api/reset/verify', limit(20), wrap((req) => {
+  const r = resetRow(req.body?.c); if (r.status !== 'pending' || !r.otp) throw new E('Ask for a code first');
+  if (r.tries >= 5) throw new E('Too many wrong codes. Start again from the POS.', 429);
+  if (String(req.body?.otp || '').replace(/\D/g, '') !== r.otp) { Q('UPDATE owner_resets SET tries=tries+1 WHERE code=?').run(r.code); throw new E('That code is not right'); }
+  const c = Q('SELECT email FROM customers WHERE id=?').get(r.customer_id); log(c.email, 'owner_reset_by_code', r.code, {});
+  return { status: 'approved', pass: resetPass(r) };
+}));
+app.get('/api/admin/resets', wrap((req) => { asAdmin(req); // backup: codes stay visible here in case an email does not arrive
+  const pos = Q(`SELECT r.code, r.device, r.status, r.otp, r.otp_at, c.name, c.email, c.phone, c.restaurant FROM owner_resets r JOIN customers c ON c.id=r.customer_id
+    WHERE r.otp IS NOT NULL ORDER BY r.otp_at DESC LIMIT 50`).all().map((r) => ({ ...r, what: 'POS owner password', live: r.status === 'pending' && Date.now() - Date.parse(r.otp_at + 'Z') < 30 * 60000 }));
+  const acc = Q(`SELECT r.otp, r.otp_at, r.used, c.name, c.email, c.phone, c.restaurant FROM account_resets r JOIN customers c ON c.id=r.customer_id ORDER BY r.otp_at DESC LIMIT 50`).all()
+    .map((r) => ({ ...r, what: 'Zynverix account password', device: '', status: r.used ? 'used' : 'pending', live: !r.used && Date.now() - Date.parse(r.otp_at + 'Z') < 30 * 60000 }));
+  return [...pos, ...acc].sort((a, b) => b.otp_at.localeCompare(a.otp_at)).slice(0, 60); }));
 app.get('/api/connect/poll', limit(120), wrap((req) => {
   const r = connectRow(req.query.code);
   if (r.status !== 'approved') return { status: r.status };
@@ -356,6 +431,39 @@ app.post('/api/connect/approve', wrap((req) => {
 app.post('/api/account/login', limit(10), wrap((req) => {
   const c = Q('SELECT * FROM customers WHERE email=?').get(str(req.body.email).toLowerCase());
   if (!c || !check(req.body.password, c.password_hash)) throw new E('Wrong email or password', 401);
+  const t = tok(); Q('INSERT INTO sessions(token, kind, ref_id) VALUES (?,?,?)').run(t, 'customer', c.id); return { token: t };
+}));
+// forgot the Zynverix account password: a 6-digit code goes to the account's email (the one used to sign up)
+app.post('/api/account/forgot', limit(5), wrap(async (req) => {
+  const email = str(req.body?.email).toLowerCase(); if (!email.includes('@')) throw new E('Type the email you signed up with');
+  const c = Q('SELECT * FROM customers WHERE email=?').get(email);
+  if (c) {
+    const r = Q('SELECT * FROM account_resets WHERE customer_id=?').get(c.id);
+    if (!(r && !r.used && Date.now() - Date.parse(r.otp_at + 'Z') < 60000)) {
+      const otp = String(crypto.randomInt(100000, 1000000));
+      Q(`INSERT INTO account_resets(customer_id, otp) VALUES (?,?) ON CONFLICT(customer_id) DO UPDATE SET otp=excluded.otp, otp_at=datetime('now'), tries=0, used=0`).run(c.id, otp);
+      log(c.email, 'account_reset_code_requested', null, {});
+      const sent = await sendMail(c.email, `${otp} is your Zynverix account code`,
+        `Assalam o Alaikum${c.name ? ' ' + c.name : ''},\n\nYour code to set a new password for your Zynverix account is:\n\n${otp}\n\nIt works for 30 minutes. If you did not ask for this, ignore this email; nothing changes.\n\nZynverix · pos.zynverix.com`,
+        `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;color:#17123a"><h2 style="margin:0 0 8px">Set a new password</h2>
+         <p>Here is your code for your Zynverix account:</p><div style="font:800 34px monospace;letter-spacing:8px;background:#f6f4ff;border:2px dashed #c9c0ff;border-radius:12px;padding:16px;text-align:center">${otp}</div>
+         <p>It works for 30 minutes.</p><p style="color:#6b6790;font-size:13px">If you did not ask for this, ignore this email. Nothing changes.</p><p style="color:#6b6790;font-size:13px">Zynverix · pos.zynverix.com</p></div>`);
+      if (!sent) notify(`Account password code for ${c.email} (email could not be sent)`, { email: c.email, phone: c.phone || '', code: otp });
+    }
+  }
+  return { ok: true, email_hint: maskEmail(email) }; // same answer whether or not the account exists
+}));
+app.post('/api/account/forgot/reset', limit(20), wrap((req) => {
+  const c = Q('SELECT * FROM customers WHERE email=?').get(str(req.body?.email).toLowerCase());
+  const r = c && Q('SELECT * FROM account_resets WHERE customer_id=?').get(c.id);
+  if (!r || r.used || Date.now() - Date.parse(r.otp_at + 'Z') > 30 * 60000) throw new E('This code has run out. Ask for a new one.');
+  if (r.tries >= 5) throw new E('Too many wrong codes. Ask for a new one.', 429);
+  if (String(req.body?.code || '').replace(/\D/g, '') !== r.otp) { Q('UPDATE account_resets SET tries=tries+1 WHERE customer_id=?').run(c.id); throw new E('That code is not right'); }
+  if (String(req.body?.password || '').length < 8) throw new E('Choose a password of at least 8 characters');
+  Q('UPDATE customers SET password_hash=? WHERE id=?').run(hash(String(req.body.password)), c.id);
+  Q('UPDATE account_resets SET used=1 WHERE customer_id=?').run(c.id);
+  Q(`DELETE FROM sessions WHERE kind='customer' AND ref_id=?`).run(c.id); // sign out everywhere else
+  log(c.email, 'account_password_reset', null, {});
   const t = tok(); Q('INSERT INTO sessions(token, kind, ref_id) VALUES (?,?,?)').run(t, 'customer', c.id); return { token: t };
 }));
 app.get('/api/account', wrap((req) => {
@@ -442,13 +550,14 @@ app.put('/api/admin/plans/:code', wrap((req) => {
   return planRow(p.code);
 }));
 app.get('/api/admin/settings', wrap((req) => { asAdmin(req); return { gateway: getSet('gateway'), contact_email: getSet('contact_email') || 'info@zynverix.com', contact_whatsapp: getSet('contact_whatsapp') || '', google_client_id: getSet('google_client_id') || '', manual_instructions: getSet('manual_instructions') || '', notify_url: getSet('notify_url') || '', safepay_env: getSet('safepay_env'), safepay_api_key: getSet('safepay_api_key'),
-  safepay_secret_set: !!getSet('safepay_secret'), site_url: getSet('site_url'), grace_days: getSet('grace_days') ?? '3', public_key: PUBLIC_KEY }; }));
+  safepay_secret_set: !!getSet('safepay_secret'), site_url: getSet('site_url'), grace_days: getSet('grace_days') ?? '3', mail_ready: !!mailToken(), mail_mailbox: getSet('mail_mailbox') || '', public_key: PUBLIC_KEY }; }));
 app.put('/api/admin/settings', wrap((req) => {
   const a = asAdmin(req), b = req.body || {};
   if (b.gateway && !['off', 'manual', 'test', 'safepay'].includes(b.gateway)) throw new E('Unknown payment mode');
-  for (const k of ['gateway', 'safepay_env', 'safepay_api_key', 'site_url', 'contact_email', 'contact_whatsapp', 'manual_instructions', 'notify_url', 'google_client_id', 'grace_days']) if (b[k] !== undefined) setSet(k, str(b[k]));
+  for (const k of ['gateway', 'safepay_env', 'safepay_api_key', 'site_url', 'contact_email', 'contact_whatsapp', 'manual_instructions', 'notify_url', 'google_client_id', 'grace_days', 'mail_mailbox']) if (b[k] !== undefined) setSet(k, str(b[k]));
   if (str(b.safepay_secret)) setSet('safepay_secret', str(b.safepay_secret));
-  safepayClient = null; log(a.email, 'settings_changed', null, { ...b, safepay_secret: b.safepay_secret ? '(set)' : undefined });
+  if (str(b.mail_token)) setSet('mail_token', str(b.mail_token));
+  safepayClient = null; log(a.email, 'settings_changed', null, { ...b, safepay_secret: b.safepay_secret ? '(set)' : undefined, mail_token: b.mail_token ? '(set)' : undefined });
   return { ok: true };
 }));
 app.post('/api/admin/password', wrap((req) => {

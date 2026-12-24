@@ -420,6 +420,10 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 .chgbox{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-radius:12px;background:var(--line)}
 .chgbox.ok{background:#e3f8ee}.chgbox.ok .change{color:#127a47}.chgbox.short{background:#fde8e8}.chgbox.short .change{color:#b42318}
 .chgbox .change{font-size:28px}
+.fp-col{display:flex;flex-direction:column;gap:10px}
+#fpCard{display:flex;flex-direction:column;gap:12px}#fpCard.hidden{display:none}
+.wz-note{font-size:13px;line-height:1.45;border-radius:10px;padding:10px 12px;margin:-2px 0 4px}.wz-note:empty{display:none}
+.wz-note.ok{background:#e9f8f0;color:#14532d}.wz-note.warn{background:#fff6e0;color:#7a4b00}
 
 .demo-bar{position:fixed;right:12px;bottom:12px;z-index:30;background:#fff8d6;border:1px solid #f1dc78;color:#5a4500;
 padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 24px)}
@@ -466,6 +470,7 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
       </div>
       <div class="wz-pane hidden" data-step="3">
         <h3>Your owner login</h3>
+        <div class="wz-note" id="wzPwNote"></div>
         <label>Your name *<input name="owner_name" required placeholder="e.g. Ahmed Khan"></label>
         <label>Username *<input name="username" required autocomplete="username" placeholder="e.g. ahmed"></label>
         <label>Password * (at least 6)<input name="password" type="password" required autocomplete="new-password"></label>
@@ -498,8 +503,29 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
     </div>
     <div id="lgErr" class="err"></div>
     <button type="button" class="linkbtn small center" id="lgManual">Sign in with username instead</button>
+    <button type="button" class="linkbtn small center" id="lgForgot">Owner forgot the password?</button>
     <div class="muted small" id="lgHint">Demo logins (password <b>1234</b>): <b>manager</b> · <b>cashier</b> · <b>waiter</b> · <b>delivery</b> · <b>kitchen</b> · <b>store</b> · <b>rider</b> · owner: <b>admin / admin123</b><br>Manager PIN for approvals: <b>4321</b></div>
   </form>
+  <div id="fpCard" class="login-card hidden">
+    <button type="button" class="lg-back" id="fpBack">← Back to sign in</button>
+    <div class="lg-q">Reset the owner password</div>
+    <p class="muted small" style="margin:0">Prove you are the owner with your Zynverix account. Your orders, menu and reports are not touched.</p>
+    <div id="fpStart" class="fp-col">
+      <button type="button" class="btn primary block" id="fpAcct">Sign in with my Zynverix account</button>
+      <button type="button" class="btn block" id="fpSms">Email me a code</button>
+    </div>
+    <div id="fpWait" class="fp-col hidden"><p class="center"><span class="spin"></span> A sign-in page opened in your browser. Sign in there and press <b>Yes, allow the reset</b>. This screen continues by itself.</p>
+      <a class="linkbtn small center" id="fpLink" target="_blank" rel="noopener">Open the page again</a></div>
+    <div id="fpCode" class="fp-col hidden"><p class="small" id="fpCodeMsg"></p>
+      <input id="fpOtp" inputmode="numeric" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" style="font:800 24px ui-monospace,Consolas,monospace;letter-spacing:.3em;text-align:center">
+      <button type="button" class="btn primary block" id="fpOtpGo">Check code</button></div>
+    <div id="fpNew" class="fp-col hidden">
+      <label>Owner login<select id="fpUser"></select></label>
+      <label>New password<input id="fpPw" type="password" autocomplete="new-password" placeholder="At least 6 characters"></label>
+      <label>Type it again<input id="fpPw2" type="password" autocomplete="new-password"></label>
+      <button type="button" class="btn primary block" id="fpSave">Save new password</button></div>
+    <div id="fpErr" class="err"></div>
+  </div>
 </section>
 
 <!-- APP -->
@@ -1217,7 +1243,7 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
       if (!id) { id = 'PC-' + (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)); S('INSERT INTO settings(key,value) VALUES(?,?)').run('install_id', id); }
       return id;
     };
-    const verifyHere = (key) => { const p = opts.verifyLicense(key); if (p.device_id && p.device_id !== installId()) throw new Error('This license key belongs to another PC'); return p; };
+    const verifyHere = (key) => { const p = opts.verifyLicense(key); if (p.purpose) throw new Error('That is not a license key'); if (p.device_id && p.device_id !== installId()) throw new Error('This license key belongs to another PC'); return p; };
     function licenseState() {
       const s = {}; S(`SELECT key, value FROM settings WHERE key IN ('license_key','trial_started','license_revoked','license_checked_at')`).all().forEach((r) => (s[r.key] = r.value));
       const day = 86400000, now = Date.now();
@@ -2218,7 +2244,17 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
         .map((j) => { const k = kotView(j.kot_id); return { ...j, text: k ? kotText(k, !!j.copy_of) : '' }; }),
       mark: (id, status, error) => S(`UPDATE print_jobs SET status=?, attempts=attempts+1, error=?, updated_at=datetime('now','localtime') WHERE id=?`).run(status, error || null, id),
     };
-    return { handle, HttpError, printQueue, pra: { jobs: praJobs, result: praResult }, license: { state: licenseState, set: setLicense, installId, revoked: (v) => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_revoked', v ? '1' : '0'), checked: () => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_checked_at', nowIso()) }, constants: { ROLES, ORDER_TYPES, PAY_METHODS, BOARD_STATUSES, EXPENSE_CATS } };
+    // forgot owner password: only called by the server after Zynverix confirmed the owner (signed reset pass for this PC)
+    const owners = () => S(`SELECT id, username, full_name FROM users WHERE role='admin' AND active=1 ORDER BY id`).all();
+    const ownerReset = (username, password) => {
+      const u = S(`SELECT * FROM users WHERE role='admin' AND active=1 AND username=?`).get(String(username || '').trim().toLowerCase());
+      if (!u) fail('Choose the owner login to reset');
+      if (String(password || '').length < 6) fail('Choose a password of at least 6 characters');
+      S('UPDATE users SET password_hash=? WHERE id=?').run(opts.hashPassword(String(password)), u.id);
+      audit(null, 'owner_password_reset', 'user', u.id, { username: u.username, via: 'Zynverix account' });
+      return { username: u.username, full_name: u.full_name };
+    };
+    return { handle, HttpError, printQueue, owner: { list: owners, reset: ownerReset }, pra: { jobs: praJobs, result: praResult }, license: { state: licenseState, set: setLicense, installId, revoked: (v) => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_revoked', v ? '1' : '0'), checked: () => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_checked_at', nowIso()) }, constants: { ROLES, ORDER_TYPES, PAY_METHODS, BOARD_STATUSES, EXPENSE_CATS } };
   }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { createApi };
@@ -4857,6 +4893,30 @@ const loginUI = (() => {
   };
   $('#lgBack').onclick = () => show();
   $('#lgManual').onclick = () => pass(null);
+  // owner forgot the password: Zynverix account sign-in, or a code for the account's mobile number
+  {
+    let c = null, pollT = null;
+    const card = (on) => { $('#loginForm').classList.toggle('hidden', on); $('#fpCard').classList.toggle('hidden', !on); };
+    const step = (id) => ['fpStart', 'fpWait', 'fpCode', 'fpNew'].forEach((x) => $('#' + x).classList.toggle('hidden', x !== id));
+    const err = (m) => { $('#fpErr').textContent = m || ''; };
+    const call = async (method, url, body) => { const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Something went wrong'); return d; };
+    const begin = async () => { if (!c) { const d = await call('POST', '/api/public/owner-reset/start'); c = d.code; $('#fpLink').href = d.url; begin.d = d; } return begin.d; };
+    const approved = (d) => { clearInterval(pollT); $('#fpUser').innerHTML = d.owners.map((o) => `<option value="${esc(o.username)}">${esc(o.full_name)} (${esc(o.username)})</option>`).join(''); step('fpNew'); $('#fpPw').focus(); };
+    $('#lgForgot').onclick = () => { if (window.DEMO) return toast('In the demo the owner logs in as admin / admin123', true); c = null; err(); step('fpStart'); card(true); };
+    $('#fpBack').onclick = () => { clearInterval(pollT); card(false); };
+    $('#fpAcct').onclick = async () => { err(); try { const d = await begin(); window.open(d.url, '_blank'); step('fpWait');
+      clearInterval(pollT); pollT = setInterval(async () => { try { const r = await call('GET', '/api/public/owner-reset/poll?c=' + c); if (r.status === 'approved') approved(r); } catch (e) { clearInterval(pollT); err(e.message); step('fpStart'); } }, 2500);
+    } catch (e) { err(e.message); } };
+    $('#fpSms').onclick = async () => { err(); try { await begin(); const d = await call('POST', '/api/public/owner-reset/otp', { c });
+      $('#fpCodeMsg').innerHTML = d.sent === false ? `We could not send the email right now. Contact Zynverix and we will give you the code. It works for 30 minutes.`
+        : `We emailed a 6-digit code to <b>${esc(d.email_hint)}</b>, the email of your Zynverix account. Check your inbox (and spam), then type it here. It works for 30 minutes.`;
+      step('fpCode'); $('#fpOtp').focus(); } catch (e) { err(e.message); } };
+    $('#fpOtpGo').onclick = async () => { err(); try { approved(await call('POST', '/api/public/owner-reset/verify', { c, otp: $('#fpOtp').value })); } catch (e) { err(e.message); } };
+    $('#fpSave').onclick = async () => { err(); if ($('#fpPw').value !== $('#fpPw2').value) return err('The two passwords are not the same');
+      try { const r = await call('POST', '/api/public/owner-reset/set', { c, username: $('#fpUser').value, password: $('#fpPw').value });
+        toast(`Password changed. Log in as ${r.full_name}.`); card(false); c = null; } catch (e) { err(e.message); } };
+  }
   return { show, user: () => (manual ? $('#lgUser').value : chosen?.username || '') };
 })();
 $('#loginForm').addEventListener('submit', async (e) => {
@@ -5011,7 +5071,7 @@ const wizard = (() => {
     if (step === 3 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
     if (step === 3 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
   };
-  const go = (n) => {
+  const go = (n) => { if (n === 3) pwNote();
     step = Math.max(0, Math.min(4, n)); $('#setupErr').textContent = '';
     panes.forEach((p, i) => p.classList.toggle('hidden', i !== step)); dots.forEach((d, i) => { d.classList.toggle('on', i === step); d.classList.toggle('done', i < step); });
     $('#wzBack').classList.toggle('invisible', step === 0); $('#wzNext').classList.toggle('hidden', step === 4 || (step === 0 && !conn && !offline)); $('#wzFinish').classList.toggle('hidden', step !== 4);
@@ -5023,6 +5083,10 @@ const wizard = (() => {
   };
   // step 1: sign up / sign in on zynverix.com (Google or email); this PC waits and then collects the license
   const connState = (html) => { const el = $('#wzConnState'); el.innerHTML = html; el.classList.remove('hidden'); };
+  const pwNote = () => { const n = $('#wzPwNote'); if (!n) return;
+    n.innerHTML = conn ? `🔑 If you ever forget this password, press <b>Owner forgot the password?</b> on the sign-in screen. A reset code is emailed to <b>${esc(conn.email)}</b>.`
+      : '⚠️ Write this password down. This PC is not linked to a Zynverix account yet, so a forgotten password can only be reset online after you sign in or activate a license key here.';
+    n.className = 'wz-note ' + (conn ? 'ok' : 'warn'); };
   const finishConnect = (d) => {
     conn = d; clearInterval(pollT); f.elements.license_key.value = d.license_key || '';
     if (!val('restaurant_name') && d.restaurant) f.elements.restaurant_name.value = d.restaurant;
