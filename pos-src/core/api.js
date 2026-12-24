@@ -144,7 +144,7 @@
       items: { name_ur: 'TEXT', station_id: 'INTEGER', sold_out: 'INTEGER NOT NULL DEFAULT 0', modifiers: 'TEXT' },
       orders: { token_no: 'INTEGER', refunded: 'REAL NOT NULL DEFAULT 0', refunded_tax: 'REAL NOT NULL DEFAULT 0',
         print_count: 'INTEGER NOT NULL DEFAULT 0', version: 'INTEGER NOT NULL DEFAULT 1', channel: "TEXT NOT NULL DEFAULT 'pos'", public_token: 'TEXT',
-        accept_status: 'TEXT', accepted_at: 'TEXT', reject_reason: 'TEXT', rider_id: 'INTEGER', customer_lat: 'REAL', customer_lng: 'REAL', picked_up_at: 'TEXT', delivered_at: 'TEXT', pra_status: 'TEXT', pra_invoice_no: 'TEXT' },
+        accept_status: 'TEXT', accepted_at: 'TEXT', reject_reason: 'TEXT', rider_id: 'INTEGER', customer_lat: 'REAL', customer_lng: 'REAL', picked_up_at: 'TEXT', delivered_at: 'TEXT', pra_status: 'TEXT', pra_invoice_no: 'TEXT', waiter_id: 'INTEGER', car_no: 'TEXT', takeaway_mode: 'TEXT' },
       order_items: { modifiers: 'TEXT', note: 'TEXT', sent_qty: 'INTEGER NOT NULL DEFAULT 0', status: "TEXT NOT NULL DEFAULT 'active'",
         station_id: 'INTEGER', refunded_qty: 'INTEGER NOT NULL DEFAULT 0', void_reason: 'TEXT', created_by: 'INTEGER' },
     };
@@ -259,8 +259,8 @@
       return busy ? 'preparing' : 'sent';
     }
     function loadOrder(id) {
-      const o = S(`SELECT o.*, u.full_name AS created_by_name, c.full_name AS closed_by_name FROM orders o
-                   LEFT JOIN users u ON u.id=o.created_by LEFT JOIN users c ON c.id=o.closed_by WHERE o.id=?`).get(id);
+      const o = S(`SELECT o.*, u.full_name AS created_by_name, c.full_name AS closed_by_name, w.full_name AS waiter_name FROM orders o
+                   LEFT JOIN users u ON u.id=o.created_by LEFT JOIN users c ON c.id=o.closed_by LEFT JOIN users w ON w.id=o.waiter_id WHERE o.id=?`).get(id);
       if (!o) return null;
       o.items = S(`SELECT oi.*, i.name_ur, st.name AS station_name FROM order_items oi LEFT JOIN items i ON i.id=oi.item_id
                    LEFT JOIN stations st ON st.id=oi.station_id WHERE order_id=? ORDER BY oi.id`).all(id)
@@ -273,7 +273,16 @@
       return o;
     }
     const canHandleType = (role, type) =>
-      MGR.includes(role) || (['cashier', 'waiter'].includes(role) && type === 'dine_in') || (role === 'delivery' && type !== 'dine_in');
+      MGR.includes(role) || ['cashier', 'waiter'].includes(role) || (role === 'delivery' && type !== 'dine_in');
+    // the waiter who serves the table (picked by the cashier); a waiter who takes the order is the waiter
+    const waiterFor = (me, body, current = null) => {
+      if (me.role === 'waiter') return me.id;
+      if (body.waiter_id === undefined) return current;
+      if (body.waiter_id === null || body.waiter_id === '') return null;
+      const w = S(`SELECT id FROM users WHERE id=? AND active=1`).get(Number(body.waiter_id)); if (!w) fail('Choose a waiter from the list');
+      return w.id;
+    };
+    const carNo = (v) => String(str(v) || '').toUpperCase().replace(/\s+/g, ' ').slice(0, 20);
     function getOrderFor(me, id) {
       const o = loadOrder(Number(id));
       if (!o) fail('Order not found', 404);
@@ -369,8 +378,8 @@
     }
     function kotView(kid) {
       const k = S(`SELECT k.*, st.name AS station, st.kitchen, o.order_type, o.table_no, o.token_no, o.note AS order_note, o.customer_name,
-                   u.full_name AS waiter FROM kots k JOIN stations st ON st.id=k.station_id JOIN orders o ON o.id=k.order_id
-                   LEFT JOIN users u ON u.id=k.created_by WHERE k.id=?`).get(kid);
+                   o.car_no, COALESCE(w.full_name, u.full_name) AS waiter FROM kots k JOIN stations st ON st.id=k.station_id JOIN orders o ON o.id=k.order_id
+                   LEFT JOIN users u ON u.id=k.created_by LEFT JOIN users w ON w.id=o.waiter_id WHERE k.id=?`).get(kid);
       if (!k) return null;
       k.lines = S('SELECT * FROM kot_lines WHERE kot_id=? ORDER BY id').all(kid).map((x) => ({ ...x, modifiers: x.modifiers ? JSON.parse(x.modifiers) : [] }));
       k.other_stations = S(`SELECT DISTINCT st.name FROM kots k2 JOIN stations st ON st.id=k2.station_id WHERE k2.order_id=? AND k2.station_id!=?`)
@@ -630,7 +639,10 @@
       return id;
     };
     const verifyHere = (key) => { const p = opts.verifyLicense(key); if (p.purpose) throw new Error('That is not a license key'); if (p.device_id && p.device_id !== installId()) throw new Error('This license key belongs to another PC'); return p; };
-    function licenseState() {
+    // switched off for the Pakistan launch: customer QR/online ordering, tracking links and the rider app
+    const OFF_FEATURES = new Set(['qr_ordering', 'online_ordering', 'tracking', 'riders']);
+    function licenseState() { const st = licenseStateAll(); if (Array.isArray(st.features)) st.features = st.features.filter((f) => !OFF_FEATURES.has(f)); return st; }
+    function licenseStateAll() {
       const s = {}; S(`SELECT key, value FROM settings WHERE key IN ('license_key','trial_started','license_revoked','license_checked_at')`).all().forEach((r) => (s[r.key] = r.value));
       const day = 86400000, now = Date.now();
       if (s.license_key) {
@@ -703,7 +715,7 @@
         if (body.logo && String(body.logo).length > 400000) fail('Logo is too big. Use a picture under 300 KB.');
         checkTheme(body);
         if (body.logo || body.theme_primary) body.branding_set = '1';
-        for (const k of ['restaurant_name', 'address', 'phone', 'code_prefix', 'logo', 'theme_preset', 'theme_primary', 'theme_sidebar', 'theme_highlight', 'theme_accent', 'branding_set']) if (body[k] !== undefined)
+        for (const k of ['restaurant_name', 'address', 'phone', 'code_prefix', 'logo', 'theme_preset', 'theme_primary', 'theme_sidebar', 'theme_highlight', 'theme_accent', 'branding_set', 'account_token', 'owner_email']) if (body[k] !== undefined)
           S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(body[k]).trim());
         const id = Number(S('INSERT INTO users(username, full_name, password_hash, role, pin_hash) VALUES (?,?,?,?,?)')
           .run(username, str(body.owner_name) || 'Owner', opts.hashPassword(String(body.password)), 'admin', body.pin ? opts.hashPassword(validPin(body.pin)) : null).lastInsertRowid);
@@ -852,13 +864,32 @@
     const printFailures = () => S(`SELECT COUNT(*) n FROM print_jobs WHERE status='failed'`).get().n;
     R('GET', '/api/tables', FOH, () => {
       const open = {};
-      S(`SELECT o.id, o.table_no, o.total, o.created_at, u.full_name AS waiter FROM orders o LEFT JOIN users u ON u.id=o.created_by
+      S(`SELECT o.id, o.table_no, o.total, o.created_at, COALESCE(w.full_name, u.full_name) AS waiter FROM orders o LEFT JOIN users u ON u.id=o.created_by LEFT JOIN users w ON w.id=o.waiter_id
          WHERE status='open' AND order_type='dine_in'`).all().forEach((o) => (open[o.table_no] = { ...o, kitchen_status: kitchenStatus(o.id) }));
       const tables = [];
       for (let n = 1; n <= settings().table_count; n++) tables.push({ table_no: n, order: open[n] || null });
       return { tables, print_failures: printFailures() };
     });
-    R('GET', '/api/board', ['admin', 'manager', 'delivery'], () => {
+    // simple sales report: one page with cash/card, GST and PRA for any dates
+    R('GET', '/api/reports/sales', MGR, ({ q }) => {
+      const from = q('from') || today(), to = q('to') || from; if (!isDay(from) || !isDay(to)) fail('Invalid date');
+      const W = `status='paid' AND date(created_at) BETWEEN ? AND ?`;
+      const t = S(`SELECT COUNT(*) orders, COALESCE(SUM(subtotal),0) gross, COALESCE(SUM(discount),0) discount, COALESCE(SUM(tax),0) tax,
+        COALESCE(SUM(delivery_charges),0) delivery, COALESCE(SUM(total),0) total, COALESCE(SUM(paid_cash),0) cash, COALESCE(SUM(paid_card),0) card,
+        COALESCE(SUM(paid_online),0) online FROM orders WHERE ${W}`).get(from, to);
+      t.refunds = r2(S(`SELECT COALESCE(SUM(amount),0) v FROM refunds WHERE date(created_at) BETWEEN ? AND ?`).get(from, to).v);
+      const byType = S(`SELECT order_type, COUNT(*) orders, COALESCE(SUM(total),0) amount FROM orders WHERE ${W} GROUP BY order_type`).all(from, to);
+      const byDay = S(`SELECT date(created_at) day, COUNT(*) orders, COALESCE(SUM(total),0) amount, COALESCE(SUM(paid_cash),0) cash, COALESCE(SUM(paid_card),0) card, COALESCE(SUM(tax),0) tax
+        FROM orders WHERE ${W} GROUP BY day ORDER BY day`).all(from, to);
+      const pra = S(`SELECT COALESCE(pra_status,'not sent') st, COUNT(*) n FROM orders WHERE ${W} GROUP BY st`).all(from, to);
+      const expenses = r2(S(`SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE exp_date BETWEEN ? AND ?`).get(from, to).v);
+      const waste = r2(S(`SELECT COALESCE(SUM(ABS(total_cost)),0) v FROM wh_moves WHERE move_type='waste' AND date(created_at) BETWEEN ? AND ?`).get(from, to).v);
+      const top = S(`SELECT oi.item_name, SUM(oi.qty) qty, SUM(oi.line_total) amount FROM order_items oi JOIN orders o ON o.id=oi.order_id
+        WHERE o.status='paid' AND oi.status='active' AND date(o.created_at) BETWEEN ? AND ? GROUP BY oi.item_name ORDER BY amount DESC LIMIT 10`).all(from, to);
+      return { from, to, totals: t, byType, byDay, pra, expenses, waste, top, tax_percent: settings().tax_percent, pra_on: String(settings().pra_enabled) === '1' };
+    });
+    R('GET', '/api/waiters', ORDER_USERS, () => S(`SELECT id, full_name FROM users WHERE role='waiter' AND active=1 ORDER BY full_name`).all());
+    R('GET', '/api/board', ['admin', 'manager', 'delivery', 'cashier', 'waiter'], () => {
       const open = S(`SELECT o.*, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id AND status='active') item_count FROM orders o
                       WHERE status='open' AND order_type IN ('takeaway','delivery') ORDER BY id`).all().map((o) => ({ ...o, kitchen_status: kitchenStatus(o.id) }));
       const done = S(`SELECT o.*, (SELECT SUM(qty) FROM order_items WHERE order_id=o.id AND status='active') item_count FROM orders o
@@ -878,8 +909,8 @@
       let from = q('from') || today(), to = q('to') || from;
       if (!isDay(from) || !isDay(to)) fail('Invalid date');
       if (!isMgr(me)) { from = today(); to = today(); } // staff only see today
-      const typeW = ['cashier', 'waiter'].includes(me.role) ? `AND o.order_type='dine_in'` : me.role === 'delivery' ? `AND o.order_type!='dine_in'` : '';
-      const orders = S(`SELECT o.*, u.full_name AS created_by_name FROM orders o LEFT JOIN users u ON u.id=o.created_by
+      const typeW = me.role === 'delivery' ? `AND o.order_type!='dine_in'` : '';
+      const orders = S(`SELECT o.*, u.full_name AS created_by_name, w.full_name AS waiter_name FROM orders o LEFT JOIN users u ON u.id=o.created_by LEFT JOIN users w ON w.id=o.waiter_id
                         WHERE date(o.created_at) BETWEEN ? AND ? ${typeW} ORDER BY o.id DESC`).all(from, to);
       const summary = S(`SELECT COUNT(*) orders, COALESCE(SUM(total),0) sales, COALESCE(SUM(paid_cash),0) cash, COALESCE(SUM(paid_card),0) card,
                          COALESCE(SUM(paid_online),0) online FROM orders o WHERE status='paid' AND date(created_at) BETWEEN ? AND ? ${typeW}`).get(from, to);
@@ -905,9 +936,12 @@
       if (type === 'delivery' && (!str(body.customer_name) || !str(body.customer_phone))) fail('Customer name and phone are required for delivery');
       const id = tx(() => {
         const token = type === 'dine_in' ? null : 1 + S(`SELECT COALESCE(MAX(token_no),0) m FROM orders WHERE order_type!='dine_in' AND date(created_at)=?`).get(today()).m;
-        const oid = Number(S(`INSERT INTO orders(order_type, table_no, token_no, customer_name, customer_phone, customer_address, board_status, note, created_by)
-                              VALUES (?,?,?,?,?,?,?,?,?)`).run(type, tableNo, token, str(body.customer_name), str(body.customer_phone), str(body.customer_address),
-          type === 'dine_in' ? null : 'preparing', str(body.note), me.id).lastInsertRowid);
+        const mode = type === 'takeaway' ? (body.takeaway_mode === 'car' ? 'car' : body.takeaway_mode === 'phone' ? 'phone' : 'counter') : null;
+        if (mode === 'car' && !carNo(body.car_no)) fail('Write the car number plate');
+        if (mode === 'phone' && (!str(body.customer_name) || !str(body.customer_phone))) fail('Phone orders need the customer name and phone');
+        const oid = Number(S(`INSERT INTO orders(order_type, table_no, token_no, customer_name, customer_phone, customer_address, board_status, note, created_by, waiter_id, car_no, takeaway_mode)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(type, tableNo, token, str(body.customer_name), str(body.customer_phone), str(body.customer_address),
+          type === 'dine_in' ? null : 'preparing', str(body.note), me.id, waiterFor(me, body), mode === 'car' ? carNo(body.car_no) : null, mode).lastInsertRowid);
         saveLines(me, { id: oid, items: [] }, body.items, body);
         if (!S(`SELECT COUNT(*) n FROM order_items WHERE order_id=?`).get(oid).n) fail('Add at least one item to the order');
         checkDiscount(me, body, oid, r2(body.discount || 0));
@@ -928,8 +962,9 @@
         fail('Customer name and phone are required for delivery');
       tx(() => {
         const pick = (k) => (body[k] === undefined ? o[k] : str(body[k]));
-        S('UPDATE orders SET customer_name=?, customer_phone=?, customer_address=?, note=? WHERE id=?')
-          .run(pick('customer_name'), pick('customer_phone'), pick('customer_address'), pick('note'), o.id);
+        S('UPDATE orders SET customer_name=?, customer_phone=?, customer_address=?, note=?, waiter_id=?, car_no=? WHERE id=?')
+          .run(pick('customer_name'), pick('customer_phone'), pick('customer_address'), pick('note'), waiterFor(me, body, o.waiter_id),
+            body.car_no === undefined ? o.car_no : carNo(body.car_no) || null, o.id);
         saveLines(me, o, body.items, body);
         if (!S(`SELECT COUNT(*) n FROM order_items WHERE order_id=? AND status='active'`).get(o.id).n)
           fail('An order needs at least one item. To drop the whole order use Cancel order.');
@@ -940,7 +975,7 @@
       });
       return loadOrder(o.id);
     });
-    R('POST', '/api/orders/:id/status', ['admin', 'manager', 'delivery'], ({ me, body, p }) => {
+    R('POST', '/api/orders/:id/status', ['admin', 'manager', 'delivery', 'cashier'], ({ me, body, p }) => {
       const o = getOrderFor(me, p.id);
       if (o.order_type === 'dine_in') fail('Status is only for takeaway and delivery');
       if (o.status === 'cancelled') fail('Order is cancelled');
@@ -1640,7 +1675,7 @@
       audit(null, 'owner_password_reset', 'user', u.id, { username: u.username, via: 'Zynverix account' });
       return { username: u.username, full_name: u.full_name };
     };
-    return { handle, HttpError, printQueue, owner: { list: owners, reset: ownerReset }, pra: { jobs: praJobs, result: praResult }, license: { state: licenseState, set: setLicense, installId, revoked: (v) => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_revoked', v ? '1' : '0'), checked: () => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_checked_at', nowIso()) }, constants: { ROLES, ORDER_TYPES, PAY_METHODS, BOARD_STATUSES, EXPENSE_CATS } };
+    return { handle, HttpError, printQueue, owner: { list: owners, reset: ownerReset }, pra: { jobs: praJobs, result: praResult }, license: { state: licenseState, set: setLicense, installId, restaurantName: () => S(`SELECT value FROM settings WHERE key='restaurant_name'`).get()?.value || '', accountToken: () => S(`SELECT value FROM settings WHERE key='account_token'`).get()?.value || null, revoked: (v) => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_revoked', v ? '1' : '0'), checked: () => S('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('license_checked_at', nowIso()) }, constants: { ROLES, ORDER_TYPES, PAY_METHODS, BOARD_STATUSES, EXPENSE_CATS } };
   }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { createApi };

@@ -83,7 +83,7 @@ setInterval(async () => {
 async function refreshLicense() {
   const st = api.license.state();
   if (!st.lid) return { status: st.status, note: 'no license key to check' };
-  const res = await fetch(`${PORTAL_URL}/api/licenses/check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lid: st.lid, device_id: api.license.installId() }), signal: AbortSignal.timeout(8000) });
+  const res = await fetch(`${PORTAL_URL}/api/licenses/check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lid: st.lid, device_id: api.license.installId(), restaurant: api.license.restaurantName() }), signal: AbortSignal.timeout(8000) });
   const d = await res.json();
   if (!res.ok) throw new Error(d.error || 'portal error');
   api.license.checked();
@@ -124,11 +124,11 @@ app.post('/api/license/refresh', async (req, res) => {
 });
 // a license key the owner typed (ZYN-XXXX-XXXX-XXXX) is exchanged with the portal for the signed license, tied to this PC
 const KEY_RE = /^\s*ZYN-?[A-Z0-9]{4}-?[A-Z0-9]{4}-?[A-Z0-9]{4}\s*$/i;
-async function exchangeKey(code) {
+async function exchangeKey(code, accountToken = api.license.accountToken()) {
   if (!KEY_RE.test(String(code || ''))) { const e = new Error('Type the key exactly as it shows in your Zynverix account, like ZYN-ABCD-EFGH-JKLM'); e.status = 400; throw e; }
   let r;
   try { r = await fetch(`${PORTAL_URL}/api/licenses/activate`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: String(code).trim(), device_id: api.license.installId(), device_name: `${require('os').hostname()} (Zynverix POS)` }), signal: AbortSignal.timeout(12000) }); }
+    body: JSON.stringify({ code: String(code).trim(), device_id: api.license.installId(), device_name: `${require('os').hostname()} (Zynverix POS)`, account_token: accountToken || undefined }), signal: AbortSignal.timeout(12000) }); }
   catch { const e = new Error('This PC needs internet once to activate a key. Connect to the internet and try again.'); e.status = 503; throw e; }
   const d = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(d.error || 'The key could not be activated'); e.status = r.status === 404 || r.status === 409 || r.status === 403 ? r.status : 400; throw e; }
@@ -145,7 +145,7 @@ app.post('/api/license/activate', async (req, res) => {
 });
 app.post('/api/public/license/activate', async (req, res) => { // only on the setup screen
   if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
-  try { const d = await exchangeKey(req.body?.code); res.json({ license_key: d.key, kind: d.kind, plan: d.plan, expires_at: d.expires_at }); }
+  try { const d = await exchangeKey(req.body?.code, req.body?.account_token); res.json({ license_key: d.key, kind: d.kind, plan: d.plan, expires_at: d.expires_at }); }
   catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 // ---- forgot owner password ----
@@ -172,6 +172,12 @@ app.get('/api/public/owner-reset/poll', (req, res) => send(res, async () => { co
 app.post('/api/public/owner-reset/set', (req, res) => send(res, async () => { const c = String(req.body?.c || '');
   if (!(resetOk.get(c) > Date.now())) throw Object.assign(new Error('The reset has run out. Start again.'), { status: 403 });
   const u = api.owner.reset(req.body?.username, req.body?.password); resetOk.delete(c); return { ok: true, ...u }; }));
+app.post('/api/public/license/trial', async (req, res) => { // the free 14-day trial for the account this PC signed in with (setup only)
+  if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
+  try { const d = await portalCall('/api/connect/trial', { account_token: String(req.body?.account_token || ''), device_id: api.license.installId(), restaurant: String(req.body?.restaurant || '') });
+    res.json({ license_key: d.key, kind: d.kind, plan: d.plan, expires_at: d.expires_at }); }
+  catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
 // first-run sign in: link this PC to the owner's Zynverix account (Google or email) and collect the license.
 // Only while the POS is not set up yet.
 const setupOpen = () => api.handle('GET', '/api/public/setup', {}, null, null).needs_setup;

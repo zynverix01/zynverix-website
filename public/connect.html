@@ -18,7 +18,7 @@ body{background:radial-gradient(circle at 25% 15%,#4b2fe0,#17123a);min-height:10
 
   <section id="auth" class="hidden" style="display:flex;flex-direction:column;gap:14px">
     <h2 style="margin:0">Sign up or sign in</h2>
-    <p class="muted" style="margin:0">Your account keeps your license and lets you renew online.</p>
+    <p class="muted" style="margin:0">Continue with Google, the quickest way. Your license keys are kept on your account.</p>
     <div id="gbtn"></div>
     <div class="or" id="orline">or with email</div>
     <div class="tabs2"><button type="button" class="on" data-m="signup">Create account</button><button type="button" data-m="login">I have an account</button></div>
@@ -33,12 +33,17 @@ body{background:radial-gradient(circle at 25% 15%,#4b2fe0,#17123a);min-height:10
     </form>
   </section>
 
+  <section id="verify" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+    <h2 style="margin:0">Verify your email</h2>
+    <p class="muted" style="margin:0" id="vhint"></p>
+    <label>6-digit code<input id="votp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" style="font:800 22px ui-monospace,Consolas,monospace;letter-spacing:.3em;text-align:center"></label>
+    <button class="btn primary" id="vgo">Verify and continue</button>
+    <a href="#" class="small" id="vback">← Change the email</a>
+  </section>
   <section id="approve" class="hidden" style="display:flex;flex-direction:column;gap:12px">
     <h2 style="margin:0">Connect this PC</h2>
     <p class="muted" style="margin:0">Signed in as <b id="who"></b> · <a href="#" id="out">not you?</a></p>
-    <label>Restaurant name<input id="rname" placeholder="e.g. Lahori Grill"></label>
-    <div id="lics" style="display:flex;flex-direction:column;gap:8px"></div>
-    <button class="btn primary" id="go">Connect and continue</button>
+    <button class="btn primary" id="go">Connect this PC to my account</button>
   </section>
 
   <section id="ok" class="hidden" style="display:flex;flex-direction:column;gap:10px;text-align:center">
@@ -56,7 +61,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
 const code = new URLSearchParams(location.search).get('code') || '';
 $('#fgt').href = '/forgot.html?back=' + encodeURIComponent(location.pathname + location.search);
-const show = (id) => ['auth', 'approve', 'ok'].forEach((x) => $('#' + x).classList.toggle('hidden', x !== id));
+const show = (id) => ['auth', 'verify', 'approve', 'ok'].forEach((x) => $('#' + x).classList.toggle('hidden', x !== id));
 async function api(url, method = 'GET', body) {
   const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(ls.get('zyn_session') ? { Authorization: 'Bearer ' + ls.get('zyn_session') } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const d = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(d.error || 'Something went wrong'); e.status = r.status; throw e; } return d;
@@ -67,25 +72,24 @@ $$('.tabs2 button').forEach((b) => (b.onclick = () => { mode = b.dataset.m; $$('
   $$('[data-s]').forEach((l) => l.classList.toggle('hidden', mode !== 'signup')); $('#abtn').textContent = mode === 'signup' ? 'Create account' : 'Sign in'; $('#fgt').classList.toggle('hidden', mode === 'signup'); $('#err').textContent = ''; }));
 $('#af').onsubmit = async (e) => { e.preventDefault(); $('#err').textContent = '';
   const b = Object.fromEntries(new FormData(e.target).entries());
-  try { const r = await api(mode === 'signup' ? '/api/account/signup' : '/api/account/login', 'POST', b); ls.set('zyn_session', r.token); await afterLogin(); } catch (err) { fail(err); } };
+  try { const r = await api(mode === 'signup' ? '/api/account/signup' : '/api/account/login', 'POST', b);
+    if (r.verify) { pending = b.email; $('#vhint').innerHTML = `We emailed a 6-digit code to <b>${esc(r.email_hint)}</b>. Check your inbox (and spam) and type it here.`; show('verify'); $('#votp').focus(); return; }
+    ls.set('zyn_session', r.token); await afterLogin(); } catch (err) { fail(err); } };
+let pending = '';
+$('#vgo').onclick = async () => { $('#err').textContent = '';
+  try { const r = await api('/api/account/signup/verify', 'POST', { email: pending, code: $('#votp').value }); ls.set('zyn_session', r.token); await afterLogin(); } catch (err) { fail(err); } };
+$('#vback').onclick = (e) => { e.preventDefault(); show('auth'); };
 $('#out').onclick = (e) => { e.preventDefault(); ls.set('zyn_session', null); show('auth'); };
 
 async function afterLogin() {
   const a = await api('/api/account');
-  $('#who').textContent = a.customer.email; $('#rname').value = a.customer.restaurant || '';
-  // keys that can go on this PC: not used yet, or used but freed for a new PC and still running
-  const active = a.licenses.filter((l) => l.status !== 'revoked' && l.kind !== 'trial' && (!l.activated_at || (!l.device_id && (l.kind === 'lifetime' || Date.parse(l.expires_at) > Date.now()))));
-  const usedTrial = a.licenses.some((l) => (l.kind || l.cycle) === 'trial');
-  const opts = active.map((l) => ({ id: l.id, label: `${esc(l.plan_name || l.plan)} · ${l.kind === 'lifetime' ? 'one-time (lifetime) key' : 'monthly key'}`,
-    sub: `${esc(l.code || l.id)} · ${!l.activated_at ? (l.kind === 'lifetime' ? 'never ends' : '30 days start today') : 'moved to this PC · ends ' + l.expires_at.slice(0, 10)}` }));
-  if (!usedTrial) opts.unshift({ id: 'trial', label: 'Start my 14-day free trial', sub: 'Every feature on. No payment needed.' });
-  if (!opts.length) { $('#lics').innerHTML = '<p class="small">You have no unused license key and your free trial was already used. <a href="/account.html" target="_blank">Buy a key in your account</a>, then come back to this page.</p>'; $('#go').disabled = true; }
-  else $('#lics').innerHTML = opts.map((o, i) => `<label class="lic"><input type="radio" name="lic" value="${esc(o.id)}" ${i === 0 ? 'checked' : ''}><div><b>${o.label}</b><div class="small muted">${esc(o.sub)}</div></div></label>`).join('');
-  show('approve');
+  $('#who').textContent = a.customer.email; show('approve');
+  connect(); // signed in: link this PC straight away
 }
-$('#go').onclick = async () => { $('#err').textContent = ''; $('#go').disabled = true;
-  try { await api('/api/connect/approve', 'POST', { code, restaurant: $('#rname').value.trim(), license_id: (document.querySelector('[name=lic]:checked') || {}).value }); show('ok'); }
-  catch (err) { fail(err); } finally { $('#go').disabled = false; } };
+async function connect() { $('#err').textContent = ''; $('#go').disabled = true;
+  try { await api('/api/connect/approve', 'POST', { code }); show('ok'); }
+  catch (err) { fail(err); } finally { $('#go').disabled = false; } }
+$('#go').onclick = connect;
 
 window.onGoogle = async (resp) => { $('#err').textContent = '';
   try { const r = await api('/api/account/google', 'POST', { credential: resp.credential }); ls.set('zyn_session', r.token); await afterLogin(); } catch (err) { fail(err); } };

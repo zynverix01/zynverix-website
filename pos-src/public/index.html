@@ -13,24 +13,34 @@
 <!-- LOGIN -->
 <section id="setupView" class="login-wrap hidden">
   <form id="setupForm" class="login-card wizard" novalidate>
-    <div class="wz-head"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:19px">Set up your restaurant</b><div class="muted">Five short steps, then your own dashboard opens</div></div></div>
-    <ol class="wz-steps"><li class="on">Account</li><li>Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li><li>Finish</li></ol>
+    <div class="wz-head"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:19px">Set up your restaurant</b><div class="muted">Five short steps, then your dashboard opens</div></div></div>
+    <ol class="wz-steps"><li class="on">Sign in</li><li>License</li><li>Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li></ol>
     <div class="wz-body">
       <div class="wz-pane" data-step="0">
         <h3>Welcome to Zynverix POS</h3>
-        <p class="muted" style="margin:0">Sign up or sign in to your Zynverix account. Your free trial and your license are kept on it, so you never have to copy keys.</p>
+        <p class="muted" style="margin:0">Continue with Google to make your Zynverix account, or sign in to it. Your license keys are kept on this account.</p>
         <button type="button" class="btn gbtn" id="wzConnect"><svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google or email</button>
         <div id="wzConnState" class="wz-conn hidden"></div>
-        <button type="button" class="linkbtn small" id="wzOffline">No internet right now? Set up without an account (14-day trial)</button>
       </div>
       <div class="wz-pane hidden" data-step="1">
+        <h3>Enter your product license key</h3>
+        <div id="wzLicDone" class="wz-conn hidden"></div>
+        <div id="wzLicForm" class="fp-col">
+          <input id="wzKey" placeholder="ZYN-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="font:800 20px ui-monospace,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase;text-align:center">
+          <button type="button" class="btn primary" id="wzKeyGo">Activate key</button>
+          <div class="wz-pay" id="wzPay"></div>
+          <button type="button" class="linkbtn small" id="wzTrial">Not ready to pay? Start the 14-day free trial</button>
+        </div>
+        <input type="hidden" name="license_key">
+      </div>
+      <div class="wz-pane hidden" data-step="2">
         <h3>Tell us about your restaurant</h3>
         <label>Restaurant name *<input name="restaurant_name" required placeholder="e.g. Lahori Grill"></label>
         <label>Address<input name="address" placeholder="Shown on receipts"></label>
-        <label>Phone<input name="phone" inputmode="tel" placeholder="Shown on receipts and to online customers"></label>
+        <label>Phone<input name="phone" inputmode="tel" placeholder="Shown on receipts"></label>
         <label>Short code for menu items (2 to 5 letters)<input name="code_prefix" maxlength="5" placeholder="e.g. LG"></label>
       </div>
-      <div class="wz-pane hidden" data-step="2">
+      <div class="wz-pane hidden" data-step="3">
         <h3>Make it yours</h3>
         <div class="wz-brand">
           <div>
@@ -47,18 +57,13 @@
           <div class="wz-preview" id="wzPreview" aria-label="Preview of your dashboard"></div>
         </div>
       </div>
-      <div class="wz-pane hidden" data-step="3">
+      <div class="wz-pane hidden" data-step="4">
         <h3>Your owner login</h3>
         <div class="wz-note" id="wzPwNote"></div>
         <label>Your name *<input name="owner_name" required placeholder="e.g. Ahmed Khan"></label>
         <label>Username *<input name="username" required autocomplete="username" placeholder="e.g. ahmed"></label>
         <label>Password * (at least 6)<input name="password" type="password" required autocomplete="new-password"></label>
         <label>Manager PIN for approvals (4 to 6 digits)<input name="pin" inputmode="numeric" maxlength="6" placeholder="Used to approve refunds and discounts"></label>
-      </div>
-      <div class="wz-pane hidden" data-step="4">
-        <h3>Almost done</h3>
-        <div class="wz-summary" id="wzSummary"></div>
-        <label id="wzKeyWrap">License key from your Zynverix account (leave empty to start the 14-day free trial)<input name="license_key" placeholder="ZYN-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="font-family:ui-monospace,Consolas,monospace;letter-spacing:.05em;text-transform:uppercase"></label>
       </div>
     </div>
     <div class="err" id="setupErr"></div>
@@ -136,6 +141,7 @@
     <main id="view-expenses" class="view"></main>
     <main id="view-cash" class="view"></main>
     <main id="view-report" class="view"></main>
+    <main id="view-sales" class="view"></main>
     <main id="view-users" class="view"></main>
     <main id="view-settings" class="view"></main>
 
@@ -152,6 +158,8 @@
       </div>
       <aside class="cart-side">
         <div id="custFields" class="cust-fields hidden">
+          <div class="seg tk-mode" id="tkMode"><button type="button" data-m="car">🚗 Car</button><button type="button" data-m="counter">🧍 Counter</button><button type="button" data-m="phone">☎ Phone</button></div>
+          <input id="custCar" placeholder="Car number plate *  e.g. LEA-1234" autocomplete="off" style="text-transform:uppercase;font-weight:800;letter-spacing:.04em">
           <input id="custName" placeholder="Customer name">
           <input id="custPhone" placeholder="Phone">
           <textarea id="custAddr" rows="2" placeholder="Delivery address"></textarea>
@@ -168,8 +176,8 @@
         <textarea id="orderNote" rows="1" placeholder="Note for kitchen (optional)"></textarea>
         <div class="cart-actions">
           <button class="btn primary block" id="btnSave">Accept &amp; send to kitchen</button>
-          <button class="btn block" id="btnPrint">Print receipt</button>
-          <button class="btn accent block" id="btnPay">Take payment &amp; close</button>
+          <button class="btn block" id="btnPrint">Print bill</button>
+          <button class="btn accent block" id="btnPay">Take payment (cash / card)</button>
           <button class="btn block hidden" id="btnTrack">Customer tracking link</button>
           <button class="btn hot block hidden" id="btnRefund">Refund…</button>
           <div id="refundInfo"></div>

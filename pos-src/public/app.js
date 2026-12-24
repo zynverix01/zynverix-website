@@ -13,7 +13,8 @@ const thisMonth = () => today().slice(0, 7);
 const monthName = (m) => new Date(m + '-01T00:00:00').toLocaleString('en-US', { month: 'long', year: 'numeric' });
 const TYPE_LABEL = { dine_in: 'Dine-in', takeaway: 'Takeaway', delivery: 'Delivery' };
 const STATUS_LABEL = { preparing: 'Preparing', ready: 'Ready for pickup', out_for_delivery: 'Out for delivery', delivered: 'Delivered' };
-const ROLE_LABEL = { admin: 'Owner', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter', delivery: 'Takeaway & delivery counter', rider: 'Rider', kitchen: 'Kitchen', warehouse: 'Store keeper' };
+const ROLE_LABEL = { admin: 'Admin (owner)', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter', delivery: 'Delivery & Takeaway', rider: 'Rider', kitchen: 'Kitchen', warehouse: 'Warehouse' };
+const NEW_ROLES = ['admin', 'cashier', 'waiter', 'delivery', 'warehouse']; // the roles a new login can get
 const tile = (k, v, cls = '') => `<div class="tile ${cls}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
 
 const M = ['admin', 'manager'];
@@ -23,12 +24,11 @@ const NAV = [
   ['dashboard', 'Dashboard', M, null, 'Today'],
   ['live', 'Live view', M, 'live_dashboard', 'Today'],
   ['tables', 'Tables (dine-in)', [...M, 'cashier', 'waiter'], null, 'Today'],
-  ['board', 'Takeaway & delivery', [...M, 'delivery'], 'takeaway_delivery', 'Today'],
-  ['kitchen', 'Kitchen screen', [...M, 'kitchen'], 'kds', 'Today'],
-  ['rider', 'My deliveries', ['rider'], 'riders', 'Today'],
-  ['orders', 'All orders', [...M, 'cashier', 'waiter', 'delivery'], null, 'Today'],
+  ['board', 'Delivery & Takeaway', [...M, 'delivery', 'cashier', 'waiter'], 'takeaway_delivery', 'Today'],
+  ['orders', 'All orders', M, null, 'Today'],
   ['menu', 'Menu', M, null, 'Menu & stock'],
-  ['warehouse', 'Stock & warehouses', [...M, 'warehouse', 'kitchen'], 'inventory', 'Menu & stock'],
+  ['warehouse', 'Warehouse', [...M, 'warehouse', 'kitchen'], 'inventory', 'Menu & stock'],
+  ['sales', 'Sales report', M, null, 'Money'],
   ['cash', 'Day closing', M, 'cash', 'Money'],
   ['expenses', 'Expenses', M, 'expenses', 'Money'],
   ['staff', 'Staff & salaries', ['admin'], 'staff', 'Money'],
@@ -84,7 +84,7 @@ function logoutLocal() {
 }
 // "Who's working?": pick your role, then your name, then type your password
 const ROLE_ICON = { admin: '👑', manager: '🧑‍💼', cashier: '💵', waiter: '🍽️', delivery: '🛵', kitchen: '👨‍🍳', warehouse: '📦', rider: '🏍️' };
-const ROLE_ORDER = ['cashier', 'waiter', 'kitchen', 'delivery', 'rider', 'warehouse', 'manager', 'admin'];
+const ROLE_ORDER = ['cashier', 'waiter', 'delivery', 'warehouse', 'admin', 'manager', 'kitchen', 'rider'];
 const loginUI = (() => {
   let users = [], chosen = null, manual = false;
   const steps = (k) => { ['Role', 'User', 'Pass'].forEach((x) => $('#lgStep' + x).classList.toggle('hidden', x !== k)); $('#lgErr').textContent = ''; };
@@ -278,23 +278,22 @@ const wizard = (() => {
     $$('[data-c]', f).forEach((i) => { i.value = theme[i.dataset.c]; });
   };
   const sync = () => { drawPresets(); preview(); applyTheme(theme); };
-  const need = { 1: ['restaurant_name'], 3: ['owner_name', 'username', 'password'] };
-  let conn = null, offline = false, pollT = null;
+  const need = { 2: ['restaurant_name'], 4: ['owner_name', 'username', 'password'] };
+  let conn = null, lic = null, pollT = null;
   const check = () => {
     for (const n of need[step] || []) if (!val(n)) { f.elements[n].focus(); throw new Error('Please fill in the fields marked *'); }
-    if (step === 0 && !conn && !offline) throw new Error('Sign in first, or choose to set up without an account');
-    if (step === 3 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
-    if (step === 3 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
+    if (step === 0 && !conn) throw new Error('Continue with Google (or your email) first');
+    if (step === 1 && !lic) throw new Error('Enter your license key, or start the free trial');
+    if (step === 4 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
+    if (step === 4 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
   };
-  const go = (n) => { if (n === 3) pwNote();
+  const go = (n) => { if (n === 4) pwNote();
     step = Math.max(0, Math.min(4, n)); $('#setupErr').textContent = '';
     panes.forEach((p, i) => p.classList.toggle('hidden', i !== step)); dots.forEach((d, i) => { d.classList.toggle('on', i === step); d.classList.toggle('done', i < step); });
-    $('#wzBack').classList.toggle('invisible', step === 0); $('#wzNext').classList.toggle('hidden', step === 4 || (step === 0 && !conn && !offline)); $('#wzFinish').classList.toggle('hidden', step !== 4);
-    if (step === 2) sync();
-    $('#wzKeyWrap').classList.toggle('hidden', !!conn);
-    if (step === 4) $('#wzSummary').innerHTML = `<div class="row"><img src="${esc(logo || 'zynverix.svg')}" alt="" style="width:52px;height:52px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#fff">
-      <div><b>${esc(val('restaurant_name'))}</b><div class="muted small">${esc(val('address'))}</div><div class="muted small">Owner: ${esc(val('owner_name'))} (${esc(val('username'))}) · ${esc((PRESETS.find((p) => p.id === preset) || { name: 'Custom colours' }).name)}</div>${conn ? `<div class="small" style="margin-top:4px">✓ ${esc(conn.plan)} · linked to ${esc(conn.email)} · until ${esc(String(conn.expires_at).slice(0, 10))}</div>` : ''}</div></div>`;
-    const first = panes[step].querySelector('input'); if (first && step !== 2) setTimeout(() => first.focus(), 30);
+    $('#wzBack').classList.toggle('invisible', step === 0 || (step === 1 && !!conn));
+    $('#wzNext').classList.toggle('hidden', step === 4 || (step === 0 && !conn) || (step === 1 && !lic)); $('#wzFinish').classList.toggle('hidden', step !== 4);
+    if (step === 3) sync();
+    const first = panes[step].querySelector('input:not([type=hidden])'); if (first && step !== 3) setTimeout(() => first.focus(), 30);
   };
   // step 1: sign up / sign in on zynverix.com (Google or email); this PC waits and then collects the license
   const connState = (html) => { const el = $('#wzConnState'); el.innerHTML = html; el.classList.remove('hidden'); };
@@ -303,14 +302,33 @@ const wizard = (() => {
       : '⚠️ Write this password down. This PC is not linked to a Zynverix account yet, so a forgotten password can only be reset online after you sign in or activate a license key here.';
     n.className = 'wz-note ' + (conn ? 'ok' : 'warn'); };
   const finishConnect = (d) => {
-    conn = d; clearInterval(pollT); f.elements.license_key.value = d.license_key || '';
+    conn = d; clearInterval(pollT);
     if (!val('restaurant_name') && d.restaurant) f.elements.restaurant_name.value = d.restaurant;
     if (!val('phone') && d.phone) f.elements.phone.value = d.phone;
     if (!val('owner_name') && d.name) f.elements.owner_name.value = d.name;
     if (!val('username') && d.email) f.elements.username.value = d.email.split('@')[0].toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 20);
-    connState(`<b>✓ Signed in as ${esc(d.email)}</b><div class="small muted">${esc(d.plan)} · valid until ${esc(String(d.expires_at).slice(0, 10))}</div>`);
-    $('#wzConnect').classList.add('hidden'); $('#wzOffline').classList.add('hidden'); setTimeout(() => go(1), 900);
+    connState(`<b>✓ Signed in as ${esc(d.email)}</b>`);
+    const p = d.pay || {}, rs = (n) => 'Rs ' + Number(n || 0).toLocaleString('en-PK');
+    $('#wzPay').innerHTML = `<b>No key yet?</b> Choose one:
+      <div class="wz-plans"><div><b>Monthly</b><span>${rs(p.monthly_price)}</span><small>new key every 30 days</small></div><div><b>One-time</b><span>${rs(p.lifetime_price)}</span><small>never ends</small></div></div>
+      ${p.instructions ? `<div class="small" style="white-space:pre-line">${esc(p.instructions)}</div>` : ''}
+      ${p.whatsapp ? `<div class="small">Send the payment screenshot on WhatsApp to <b>${esc(p.whatsapp)}</b> with your email <b>${esc(d.email)}</b>. We send your key, and it also shows in your account.</div>` : ''}`;
+    $('#wzTrial').classList.toggle('hidden', !d.trial_available);
+    $('#wzConnect').classList.add('hidden'); setTimeout(() => go(1), 700);
   };
+  const licDone = (k) => {
+    lic = k; f.elements.license_key.value = k.license_key;
+    const until = k.expires_at ? String(k.expires_at).slice(0, 10) : '';
+    $('#wzLicDone').innerHTML = k.kind === 'lifetime' ? '<b>✓ One-time license activated</b><div class="small muted">It never ends.</div>'
+      : k.kind === 'trial' ? `<b>✓ Free trial started</b><div class="small muted">14 days, every feature, until ${esc(until)}.</div>`
+      : `<b>✓ Your monthly license has started</b><div class="small muted">30 days, until ${esc(until)}. We email you 4 days before it ends.</div>`;
+    $('#wzLicDone').classList.remove('hidden'); $('#wzLicForm').classList.add('hidden'); setTimeout(() => go(2), 900);
+  };
+  $('#wzKeyGo').onclick = async () => { $('#setupErr').textContent = ''; const btn = $('#wzKeyGo'); btn.disabled = true;
+    try { licDone(await api('POST', '/api/public/license/activate', { code: $('#wzKey').value, account_token: conn?.account_token })); } catch (e) { $('#setupErr').textContent = e.message; } finally { btn.disabled = false; } };
+  $('#wzKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('#wzKeyGo').click(); } });
+  $('#wzTrial').onclick = async () => { $('#setupErr').textContent = '';
+    try { licDone(await api('POST', '/api/public/license/trial', { account_token: conn?.account_token, restaurant: val('restaurant_name') })); } catch (e) { $('#setupErr').textContent = e.message; } };
   $('#wzConnect').onclick = async () => {
     $('#setupErr').textContent = '';
     const tab = window.open('about:blank', '_blank');
@@ -325,11 +343,10 @@ const wizard = (() => {
       }, 2500);
     } catch (err) { if (tab) tab.close(); $('#setupErr').textContent = err.message; }
   };
-  $('#wzOffline').onclick = () => { offline = true; clearInterval(pollT); go(1); };
   $('#wzNext').onclick = () => { try { check(); go(step + 1); } catch (e) { $('#setupErr').textContent = e.message; } };
   $('#wzBack').onclick = () => go(step - 1);
   dots.forEach((d, i) => (d.onclick = () => { if (i < step) go(i); }));
-  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && step < 4) { e.preventDefault(); $('#wzNext').click(); } });
+  f.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && step < 4 && step !== 1) { e.preventDefault(); $('#wzNext').click(); } });
   f.elements.restaurant_name.addEventListener('input', preview);
   $('#wzLogoFile').onchange = async (e) => { const file = e.target.files[0]; if (!file) return;
     try { logo = await readLogo(file); $('#wzLogoImg').src = logo; const t = await logoColours(logo); if (t && preset === PRESETS[0].id) { theme = t; preset = 'logo'; } sync(); } catch (err) { $('#setupErr').textContent = err.message; } };
@@ -339,11 +356,10 @@ const wizard = (() => {
   f.addEventListener('submit', async (e) => {
     e.preventDefault(); $('#setupErr').textContent = '';
     const b = Object.fromEntries(new FormData(f).entries());
-    if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin; if (conn) b.owner_email = conn.email;
+    if (!b.license_key) delete b.license_key; if (!b.pin) delete b.pin; if (conn) { b.owner_email = conn.email; b.account_token = conn.account_token; }
     Object.assign(b, { logo: logo || undefined, theme_preset: preset, theme_primary: theme.primary, theme_sidebar: theme.sidebar, theme_highlight: theme.highlight, theme_accent: theme.accent });
     const btn = $('#wzFinish'); btn.disabled = true;
     try {
-      if (b.license_key && !/^ZYN1\./.test(b.license_key.trim())) { const k = await api('POST', '/api/public/license/activate', { code: b.license_key }); b.license_key = k.license_key; }
       await api('POST', '/api/public/setup', b);
       const r = await api('POST', '/api/login', { username: b.username, password: b.password });
       state.token = r.token; store.set('pos_token', r.token); await boot();
@@ -433,71 +449,93 @@ RENDER.dashboard = guard(async () => {
 
 // ================= TABLES (dine-in) =================
 RENDER.tables = guard(async () => {
-  const { tables, print_failures } = await api('GET', '/api/tables');
+  const v = $('#view-tables'), tab = state.tTab || 'tables';
+  const [{ tables, print_failures }, list] = await Promise.all([api('GET', '/api/tables'), api('GET', '/api/orders')]);
+  const running = list.orders.filter((o) => o.status === 'open'), done = list.orders.filter((o) => o.status === 'paid');
   const busy = tables.filter((t) => t.order).length;
-  const v = $('#view-tables');
-  v.innerHTML = `<div class="row-between"><h2>Tables</h2><span class="muted">${busy} occupied · ${tables.length - busy} free</span></div>
-    ${print_failures ? `<div class="banner bad">${print_failures} kitchen ticket(s) failed to print. The kitchen screen still shows them; check the printer.</div>` : ''}
-    <div class="tables-grid">${tables.map((t) => `
+  const who = (o) => o.order_type === 'dine_in' ? `Table ${o.table_no}` : o.car_no ? `🚗 ${esc(o.car_no)}${o.customer_name ? ' · ' + esc(o.customer_name) : ''}` : `${TYPE_LABEL[o.order_type]} · ${esc(o.customer_name || 'token ' + (o.token_no || ''))}`;
+  const row = (o) => `<tr data-o="${o.id}"><td>#${o.id}</td><td>${o.created_at.slice(11, 16)}</td><td><b>${who(o)}</b></td><td>${esc(o.waiter_name || o.created_by_name || '')}</td>
+    <td class="n"><b>${money(o.total)}</b></td><td>${o.status === 'paid' ? esc(o.payment_method || '') : '<span class="pill warn">running</span>'}</td></tr>`;
+  v.innerHTML = `<div class="row-between"><div class="tabs">
+      <button data-tt="tables" class="${tab === 'tables' ? 'active' : ''}">Tables <span class="muted">${busy}/${tables.length}</span></button>
+      <button data-tt="running" class="${tab === 'running' ? 'active' : ''}">Running orders <span class="pill warn">${running.length}</span></button>
+      <button data-tt="done" class="${tab === 'done' ? 'active' : ''}">Completed today <span class="pill ok">${done.length}</span></button></div>
+      <span class="muted">Today's sales <b>${money(list.summary.sales)}</b></span></div>
+    ${print_failures ? `<div class="banner bad">${print_failures} kitchen ticket(s) failed to print. Check the printer.</div>` : ''}
+    ${tab === 'tables' ? `<div class="tables-grid">${tables.map((t) => `
       <div class="table-card ${t.order ? 'busy' : ''}" data-t="${t.table_no}">
         <div class="tno">Table ${t.table_no}</div>
-        ${t.order ? `<div><div class="tinfo">Order #${t.order.id} · ${t.order.created_at.slice(11, 16)} · ${esc(t.order.waiter || '')}</div>
-          ${t.order.kitchen_status !== 'none' ? `<span class="pill ks-${t.order.kitchen_status}">${KS_LABEL[t.order.kitchen_status]}</span>` : ''}<div class="tamt">${money(t.order.total)}</div></div>`
+        ${t.order ? `<div><div class="tinfo">#${t.order.id} · ${t.order.created_at.slice(11, 16)}${t.order.waiter ? ' · 🧑‍🍳 ' + esc(t.order.waiter) : ''}</div><div class="tamt">${money(t.order.total)}</div></div>`
                   : '<div class="tinfo">Free · tap for new order</div>'}
-      </div>`).join('')}</div>`;
+      </div>`).join('')}</div>`
+    : `<div class="scroll"><table class="tbl"><thead><tr><th>#</th><th>Time</th><th>Table / customer</th><th>Waiter</th><th class="n">Total</th><th>${tab === 'done' ? 'Paid by' : 'Status'}</th></tr></thead><tbody>
+      ${(tab === 'done' ? done : running).map(row).join('') || `<tr><td colspan="6" class="empty">${tab === 'done' ? 'No completed orders yet today' : 'No running orders'}</td></tr>`}</tbody></table></div>`}`;
+  $$('[data-tt]', v).forEach((b) => (b.onclick = () => { state.tTab = b.dataset.tt; RENDER.tables(); }));
   $$('.table-card', v).forEach((c) => (c.onclick = () => openTable(Number(c.dataset.t))));
+  $$('tr[data-o]', v).forEach((r) => (r.onclick = () => { state.back = 'tables'; openOrderById(Number(r.dataset.o)); }));
 });
+// the cashier says which waiter serves the table; a waiter who opens a table serves it
+async function pickWaiter(current) {
+  const ws = await api('GET', '/api/waiters');
+  if (!ws.length) return { none: true };
+  let chosen = null;
+  const r = await dlg({ title: 'Which waiter?', ok: 'No waiter', msg: "Tap the waiter who is serving this table.",
+    html: `<div class="waiter-pick">${ws.map((w) => `<button type="button" class="btn ${w.id === current ? 'primary' : ''}" data-w="${w.id}">🧑‍🍳 ${esc(w.full_name)}</button>`).join('')}</div>`,
+    onRender(f) { $$('[data-w]', f).forEach((b) => (b.onclick = () => { chosen = ws.find((x) => x.id === Number(b.dataset.w)); f.requestSubmit(); })); } });
+  return r ? chosen || { id: null, full_name: '' } : null;
+}
 const openTable = guard(async (n) => {
   const o = await api('GET', '/api/orders/open?table=' + n);
   state.back = 'tables';
   state.order = o ? fromServer(o) : blankOrder('dine_in', n);
+  if (!o && state.user.role !== 'waiter') { const w = await pickWaiter(); if (w === null) return; if (!w.none) { state.order.waiter_id = w.id; state.order.waiter_name = w.full_name; } }
   openOrderScreen();
 });
 
 // ================= TAKEAWAY & DELIVERY BOARD =================
+const TK_ICON = { car: '🚗', counter: '🧍', phone: '☎' };
+const tkTitle = (o) => o.order_type === 'delivery' ? `🛵 ${esc(o.customer_name || 'Delivery')}` : o.takeaway_mode === 'car' ? `🚗 ${esc(o.car_no || '')}` : `${TK_ICON[o.takeaway_mode] || '🧍'} ${esc(o.customer_name || 'Walk-in')}`;
 RENDER.board = guard(async () => {
-  const b = await api('GET', '/api/board');
-  const riders = hasF('riders') ? await api('GET', '/api/riders') : [];
-  const cols = [
-    ['Preparing', b.open.filter((o) => o.board_status === 'preparing' || !o.board_status)],
-    ['Ready / out for delivery', b.open.filter((o) => o.board_status === 'ready' || o.board_status === 'out_for_delivery')],
-    ['Delivered · awaiting payment', b.open.filter((o) => o.board_status === 'delivered')],
-  ];
+  const b = await api('GET', '/api/board'), role = state.user.role, canPay = ['admin', 'manager', 'cashier', 'delivery'].includes(role);
+  const tk = b.open.filter((o) => o.order_type === 'takeaway'), dl = b.open.filter((o) => o.order_type === 'delivery');
+  const ready = (o) => o.board_status === 'ready' || o.kitchen_status === 'ready';
   const card = (o) => `
-    <div class="ocard ${o.order_type}" data-id="${o.id}">
-      <div class="top"><b>${o.token_no ? 'Token ' + o.token_no : '#' + o.id} · ${TYPE_LABEL[o.order_type]}</b><span class="amt">${money(o.total)}</span></div>
-      ${o.kitchen_status && o.kitchen_status !== 'none' ? `<span class="pill ks-${o.kitchen_status}" style="align-self:flex-start">${KS_LABEL[o.kitchen_status]}</span>` : ''}
-      <div class="muted">${esc(o.customer_name || 'Walk-in')}${o.customer_phone ? ' · ' + esc(o.customer_phone) : ''} · ${o.item_count || 0} items · ${o.created_at.slice(11, 16)}</div>
-      ${o.customer_address ? `<div class="small">${esc(o.customer_address)}</div>` : ''}
-      <select data-a="status">${(o.order_type === 'delivery' ? ['preparing', 'out_for_delivery', 'delivered'] : ['preparing', 'ready'])
-        .map((s) => `<option value="${s}" ${o.board_status === s ? 'selected' : ''}>${STATUS_LABEL[s]}</option>`).join('')}</select>
-      ${o.order_type !== 'delivery' ? '' : riders.length ? `<select data-a="riderSel"><option value="">Choose rider…</option>${riders.map((r) => `<option value="${r.id}" ${r.id === o.rider_id ? 'selected' : ''}>${esc(r.full_name)}${r.active_jobs ? ` (${r.active_jobs} out)` : ''}</option>`).join('')}</select>`
-        : `<input data-a="rider" placeholder="Rider name" value="${esc(o.rider_name || '')}">`}
-      ${o.channel && o.channel !== 'pos' ? `<span class="pill">${CH_LABEL[o.channel]}</span>` : ''}
-      <div class="row"><button class="btn small" data-a="open">Open / edit</button><button class="btn small accent" data-a="pay">Take payment</button></div>
+    <div class="ocard ${o.order_type} ${ready(o) ? 'is-ready' : ''}" data-id="${o.id}">
+      <div class="top"><b class="tk-title">${tkTitle(o)}</b><span class="amt">${money(o.total)}</span></div>
+      <div class="muted small">Token ${o.token_no || '-'} · #${o.id} · ${o.item_count || 0} items · ${o.created_at.slice(11, 16)}${o.order_type === 'takeaway' && o.takeaway_mode === 'car' && o.customer_name ? ' · ' + esc(o.customer_name) : ''}${o.customer_phone ? ' · ' + esc(o.customer_phone) : ''}</div>
+      ${o.customer_address ? `<div class="small">📍 ${esc(o.customer_address)}</div>` : ''}
+      <div>${o.order_type === 'delivery' ? `<span class="pill ${o.board_status === 'out_for_delivery' ? 'warn' : ''}">${o.board_status === 'out_for_delivery' ? 'Out for delivery' : ready(o) ? 'Ready to send' : 'Cooking'}</span>`
+        : `<span class="pill ${ready(o) ? 'ok' : ''}">${ready(o) ? 'Ready · take it out' : 'Cooking'}</span>`}</div>
+      <div class="row">
+        ${o.order_type === 'takeaway' && !ready(o) && canPay ? '<button class="btn small" data-a="ready">Mark ready</button>' : ''}
+        ${o.order_type === 'delivery' && o.board_status !== 'out_for_delivery' && canPay ? '<button class="btn small" data-a="out">Sent with rider</button>' : ''}
+        ${canPay ? `<button class="btn small accent" data-a="pay">${o.order_type === 'delivery' ? 'Delivered · money in' : 'Take payment'}</button>` : ''}
+        <button class="btn small ghost" data-a="open">Open</button></div>
     </div>`;
   const v = $('#view-board');
   v.innerHTML = `
-    <div class="row-between"><h2>Takeaway & delivery</h2>
-      <div class="row"><button class="btn hot" data-new="takeaway">+ New takeaway</button><button class="btn primary" data-new="delivery">+ New delivery</button></div></div>
-    <div class="tiles">${tile('Paid today', b.today.n)}${tile('Sales today', money(b.today.amount), 'hl')}${tile('Cash', money(b.today.cash))}${tile('Card', money(b.today.card))}${tile('Online', money(b.today.online))}</div>
-    <div class="board">${cols.map(([t, list]) => `<div class="col"><h3>${t}<span class="pill">${list.length}</span></h3>${list.map(card).join('') || '<div class="empty small">None</div>'}</div>`).join('')}</div>
+    <div class="row-between"><h2>Delivery &amp; Takeaway</h2>
+      <div class="row new-btns"><button class="btn hot" data-new="car">🚗 Car order</button><button class="btn hot" data-new="counter">🧍 Counter order</button>
+        <button class="btn" data-new="phone">☎ Phone order</button><button class="btn primary" data-new="delivery">🛵 Delivery</button></div></div>
+    <div class="tiles">${tile('Paid today', b.today.n)}${tile('Sales today', money(b.today.amount), 'hl')}${tile('Cash', money(b.today.cash))}${tile('Card', money(b.today.card))}</div>
+    <div class="board two">
+      <div class="col"><h3>Takeaway · cars &amp; counter<span class="pill">${tk.length}</span></h3>${tk.map(card).join('') || '<div class="empty small">No takeaway orders running</div>'}</div>
+      <div class="col"><h3>Delivery<span class="pill">${dl.length}</span></h3>${dl.map(card).join('') || '<div class="empty small">No deliveries running</div>'}</div></div>
     <h3 class="mt">Completed today</h3>
-    <div class="scroll"><table class="tbl"><thead><tr><th>#</th><th>Time</th><th>Type</th><th>Customer</th><th>Rider</th><th class="n">Total</th><th>Payment</th><th>Status</th><th></th></tr></thead><tbody>
-      ${b.done.map((o) => `<tr class="${o.status === 'cancelled' ? 'off' : ''}"><td>${o.id}</td><td>${o.created_at.slice(11, 16)}</td><td>${TYPE_LABEL[o.order_type]}</td>
-        <td>${esc(o.customer_name || 'Walk-in')}</td><td>${esc(o.rider_name || '')}</td><td class="n">${money(o.total)}</td><td>${esc(o.payment_method || '')}</td>
-        <td><span class="pill ${o.status === 'paid' ? 'ok' : 'bad'}">${o.status}</span></td><td><button class="btn small" data-print="${o.id}">Receipt</button></td></tr>`).join('')
-        || '<tr><td colspan="9" class="empty">Nothing completed yet today</td></tr>'}</tbody></table></div>`;
-  $$('[data-new]', v).forEach((btn) => (btn.onclick = () => { state.back = 'board'; state.order = blankOrder(btn.dataset.new, null); openOrderScreen(); }));
+    <div class="scroll"><table class="tbl"><thead><tr><th>#</th><th>Time</th><th>Order</th><th class="n">Total</th><th>Payment</th><th>Status</th><th></th></tr></thead><tbody>
+      ${b.done.map((o) => `<tr class="${o.status === 'cancelled' ? 'off' : ''}"><td>${o.id}</td><td>${o.created_at.slice(11, 16)}</td><td>${tkTitle(o)}</td>
+        <td class="n">${money(o.total)}</td><td>${esc(o.payment_method || '')}</td>
+        <td><span class="pill ${o.status === 'paid' ? 'ok' : 'bad'}">${o.status}</span></td><td>${canPay ? `<button class="btn small" data-print="${o.id}">Bill</button>` : ''}</td></tr>`).join('')
+        || '<tr><td colspan="7" class="empty">Nothing completed yet today</td></tr>'}</tbody></table></div>`;
+  $$('[data-new]', v).forEach((btn) => (btn.onclick = () => { state.back = 'board'; const m = btn.dataset.new;
+    state.order = m === 'delivery' ? blankOrder('delivery', null) : Object.assign(blankOrder('takeaway', null), { takeaway_mode: m }); openOrderScreen(); }));
   $$('.ocard', v).forEach((c) => {
-    const id = Number(c.dataset.id);
-    $('[data-a=status]', c).onchange = guard(async (e) => { await api('POST', `/api/orders/${id}/status`, { board_status: e.target.value }); RENDER.board(); });
-    const rider = $('[data-a=rider]', c);
-    if (rider) rider.onchange = guard(async () => { await api('POST', `/api/orders/${id}/status`, { rider_name: rider.value }); toast('Rider saved'); });
-    const rs = $('[data-a=riderSel]', c);
-    if (rs) rs.onchange = guard(async () => { await api('POST', `/api/orders/${id}/assign-rider`, { rider_id: rs.value || null }); toast(rs.value ? 'Rider assigned · it shows on their phone' : 'Rider removed'); RENDER.board(); });
-    $('[data-a=open]', c).onclick = () => { state.back = 'board'; openOrderById(id); };
-    $('[data-a=pay]', c).onclick = guard(async () => { const o = await api('GET', '/api/orders/' + id); if (await payFlow(o)) RENDER.board(); });
+    const id = Number(c.dataset.id), on = (a, fn) => { const el = $(`[data-a=${a}]`, c); if (el) el.onclick = fn; };
+    on('ready', guard(async () => { await api('POST', `/api/orders/${id}/status`, { board_status: 'ready' }); RENDER.board(); }));
+    on('out', guard(async () => { await api('POST', `/api/orders/${id}/status`, { board_status: 'out_for_delivery' }); RENDER.board(); }));
+    on('open', () => { state.back = 'board'; openOrderById(id); });
+    on('pay', guard(async () => { const o = await api('GET', '/api/orders/' + id);
+      if (await payFlow(o)) { if (o.order_type === 'delivery') await api('POST', `/api/orders/${id}/status`, { board_status: 'delivered' }).catch(() => {}); RENDER.board(); } }));
   });
   $$('[data-print]', v).forEach((x) => (x.onclick = guard(async () => printReceipt(await api('GET', '/api/orders/' + x.dataset.print)))));
 });
@@ -505,7 +543,7 @@ RENDER.board = guard(async () => {
 // ================= ORDER SCREEN =================
 let uidSeq = 0;
 function blankOrder(type, tableNo) {
-  return { id: null, version: null, order_type: type, table_no: tableNo, status: 'new', lines: [], discount: 0, note: '', customer_name: '', customer_phone: '', customer_address: '', dirty: false };
+  return { kots: [], id: null, version: null, order_type: type, table_no: tableNo, status: 'new', lines: [], discount: 0, note: '', customer_name: '', customer_phone: '', customer_address: '', dirty: false };
 }
 function fromServer(o) {
   return { ...o, dirty: false,
@@ -520,15 +558,27 @@ async function openOrderScreen() {
   const o = state.order;
   await show('order');
   $('#orderTitle').textContent = o.order_type === 'dine_in' ? `Table ${o.table_no}` : `${TYPE_LABEL[o.order_type]} order${o.token_no ? ' · token ' + o.token_no : ''}`;
-  $('#btnBack').textContent = { board: '← Takeaway & delivery', orders: '← Orders', tables: '← Tables' }[state.back] || '← Back';
+  $('#btnBack').textContent = { board: '← Delivery & Takeaway', orders: '← Orders', tables: '← Tables' }[state.back] || '← Back';
   $('#custFields').classList.toggle('hidden', o.order_type === 'dine_in');
-  $('#custName').placeholder = o.order_type === 'delivery' ? 'Customer name *' : 'Customer name (optional)';
-  $('#custPhone').placeholder = o.order_type === 'delivery' ? 'Phone *' : 'Phone (optional)';
-  $('#custAddr').classList.toggle('hidden', o.order_type !== 'delivery');
+  if (o.order_type === 'takeaway' && !o.takeaway_mode) o.takeaway_mode = 'counter';
+  const mode = () => {
+    const m = o.order_type === 'takeaway' ? o.takeaway_mode : null;
+    $('#tkMode').classList.toggle('hidden', o.order_type !== 'takeaway' || !!o.id);
+    $$('#tkMode button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+    $('#custCar').classList.toggle('hidden', m !== 'car');
+    $('#custName').placeholder = o.order_type === 'delivery' || m === 'phone' ? 'Customer name *' : 'Customer name (optional)';
+    $('#custPhone').placeholder = o.order_type === 'delivery' || m === 'phone' ? 'Phone *' : 'Phone (optional)';
+    $('#custAddr').classList.toggle('hidden', o.order_type !== 'delivery');
+    $('#orderTitle').textContent = o.order_type === 'delivery' ? `🛵 Delivery${o.token_no ? ' · token ' + o.token_no : ''}` : o.order_type === 'takeaway'
+      ? `${TK_ICON[m]} ${m === 'car' ? 'Car order' : m === 'phone' ? 'Phone order' : 'Counter order'}${o.token_no ? ' · token ' + o.token_no : ''}` : $('#orderTitle').textContent;
+  };
+  $$('#tkMode button').forEach((b) => (b.onclick = () => { o.takeaway_mode = b.dataset.m; o.dirty = true; mode(); (b.dataset.m === 'car' ? $('#custCar') : $('#custName')).focus(); }));
+  mode();
+  $('#custCar').value = o.car_no || '';
   $('#custName').value = o.customer_name || ''; $('#custPhone').value = o.customer_phone || ''; $('#custAddr').value = o.customer_address || '';
   $('#tDisc').value = o.discount || 0; $('#orderNote').value = o.note || '';
   $('#itemSearch').value = ''; state.cat = 'All';
-  renderMenu(); renderCart(); $('#itemSearch').focus();
+  renderMenu(); renderCart(); (o.takeaway_mode === 'car' && !o.id ? $('#custCar') : $('#itemSearch')).focus();
 }
 function renderMenu() {
   const cats = ['All', ...new Set(state.items.map((i) => i.category))];
@@ -622,7 +672,10 @@ function calc() {
 const KS_LABEL = { none: '', sent: 'Sent to kitchen', preparing: 'Preparing', partial: 'Partly ready', ready: 'Food ready' };
 function renderCart() {
   const o = state.order, s = state.settings;
-  $('#orderNo').innerHTML = (o.id ? `Order #${o.id}` : 'New order') + (o.kitchen_status && o.kitchen_status !== 'none' ? ` <span class="pill ks-${o.kitchen_status}">${KS_LABEL[o.kitchen_status]}</span>` : '');
+  $('#orderNo').innerHTML = (o.id ? `Order #${o.id}` : 'New order') + (o.kitchen_status && o.kitchen_status !== 'none' ? ` <span class="pill ks-${o.kitchen_status}">${KS_LABEL[o.kitchen_status]}</span>` : '')
+    + (o.order_type === 'dine_in' && state.user.role !== 'waiter' ? ` <button class="linkbtn" id="btnWaiter">🧑‍🍳 ${o.waiter_name ? esc(o.waiter_name) : 'Choose waiter'}</button>` : o.waiter_name ? ` · 🧑‍🍳 ${esc(o.waiter_name)}` : '');
+  const bw = $('#btnWaiter'); if (bw) bw.onclick = guard(async () => { if (!editable()) return; const w = await pickWaiter(o.waiter_id); if (!w || w.none) return;
+    o.waiter_id = w.id; o.waiter_name = w.full_name; o.dirty = true; renderCart(); });
   $('#orderStatus').textContent = o.status === 'new' ? 'not sent' : o.status + (o.dirty ? ' · unsent changes' : '');
   $('#cartLines').innerHTML = o.lines.length ? o.lines.map((l) => {
     const cut = l.sent_qty && l.qty < l.sent_qty;
@@ -644,7 +697,8 @@ function renderCart() {
   $('#taxRow').classList.toggle('hidden', !s.tax_percent);
   $('#dcRow').classList.toggle('hidden', o.order_type !== 'delivery' || !s.delivery_charges);
   const ed = editable(), role = state.user.role, canPay = ['admin', 'manager', 'cashier', 'delivery'].includes(role);
-  $('#btnSave').textContent = o.id ? 'Send changes to kitchen' : 'Accept & send to kitchen';
+  $('#btnSave').textContent = o.id ? 'Send changes & print kitchen slip' : 'Send to kitchen & print slip';
+  $('#btnPrint').classList.toggle('hidden', role === 'waiter' || !o.lines.length);
   $('#btnSave').disabled = !ed; $('#btnPay').disabled = !ed || !canPay; $('#btnPay').classList.toggle('hidden', !canPay);
   $('#btnCancel').classList.toggle('hidden', o.status !== 'open'); $('#tDisc').disabled = !ed;
   $('#btnRefund').classList.toggle('hidden', !(o.status === 'paid' && canPay));
@@ -652,7 +706,7 @@ function renderCart() {
   $('#refundInfo').innerHTML = o.refunded ? `<span class="pill bad">Refunded ${money(o.refunded)}</span>` : '';
 }
 $('#tDisc').addEventListener('input', () => { state.order.dirty = true; renderCart(); });
-['#custName', '#custPhone', '#custAddr', '#orderNote'].forEach((s) => $(s).addEventListener('input', () => { if (state.order) state.order.dirty = true; }));
+['#custCar', '#custName', '#custPhone', '#custAddr', '#orderNote'].forEach((s) => $(s).addEventListener('input', () => { if (state.order) state.order.dirty = true; }));
 
 // Runs a request; when the server says a manager must approve, asks for the PIN (or a reason, for managers) and tries again
 async function withApproval(what, fn) {
@@ -676,10 +730,20 @@ async function saveOrder() {
   const body = { order_type: o.order_type, table_no: o.table_no, version: o.version ?? undefined,
     items: o.lines.map((l) => (l.id ? { id: l.id, qty: l.qty, note: l.note } : { item_id: l.item_id, qty: l.qty, note: l.note, modifiers: l.modifiers.map((m) => ({ group: m.group, name: m.name })) })),
     discount: Number($('#tDisc').value) || 0, note: $('#orderNote').value };
+  if (o.waiter_id !== undefined) body.waiter_id = o.waiter_id;
   if (o.order_type !== 'dine_in') Object.assign(body, { customer_name: $('#custName').value, customer_phone: $('#custPhone').value, customer_address: $('#custAddr').value });
+  if (o.order_type === 'takeaway') { Object.assign(body, { takeaway_mode: o.takeaway_mode, car_no: $('#custCar').value });
+    if (o.takeaway_mode === 'car' && !$('#custCar').value.trim()) { $('#custCar').focus(); throw new Error('Write the car number plate'); }
+    if (o.takeaway_mode === 'phone' && (!$('#custName').value.trim() || !$('#custPhone').value.trim())) throw new Error('Phone orders need the customer name and phone'); }
   const saved = await withApproval('e.g. guest changed order', (extra) => (o.id ? api('PUT', '/api/orders/' + o.id, { ...body, ...extra }) : api('POST', '/api/orders', { ...body, ...extra })));
   if (!saved) return null;
+  const before = new Set((o.kots || []).map((k) => k.id));
   state.order = fromServer(saved); renderCart();
+  const fresh = (saved.kots || []).filter((k) => !before.has(k.id));
+  if (fresh.length && String(state.settings.kot_browser_print ?? '1') === '1') { // the kitchen slip goes to the kitchen counter
+    const ks = await Promise.all(fresh.map((k) => api('GET', '/api/kots/' + k.id).catch(() => null)));
+    showKots(ks.filter(Boolean));
+  }
   return saved;
 }
 $('#btnSave').onclick = guard(async () => { const s = await saveOrder(); if (s) toast(`Order #${s.id} sent${s.token_no ? ' · token ' + s.token_no : ''}`); });
@@ -781,10 +845,19 @@ function doPrint(cls) {
   window.addEventListener('afterprint', done);
   window.print(); setTimeout(done, 1500);
 }
+// Several kitchen tickets (one per kitchen) printed together
+function showKots(list) {
+  if (!list.length) return;
+  if (list.length === 1) return showKot(list[0]);
+  showKot(list[0]); const first = $('#receipt').innerHTML;
+  const rest = list.slice(1).map((k) => { showKot(k); return $('#receipt').innerHTML; });
+  $('#receipt').innerHTML = [first, ...rest].join('<div class="kot-cut">✂ - - - - - - - - - - - - -</div>');
+  $('#btnDoPrint').textContent = `Print ${list.length} kitchen slips`;
+}
 // Kitchen ticket in the same 80 mm preview (for stations without a network printer)
 function showKot(k) {
   state.rcpt = { _kot: true };
-  const head = k.order_type === 'dine_in' ? `TABLE ${k.table_no}` : `${TYPE_LABEL[k.order_type].toUpperCase()} · TOKEN ${k.token_no || ''}`;
+  const head = k.order_type === 'dine_in' ? `TABLE ${k.table_no}` : k.car_no ? `CAR ${esc(k.car_no)} · TOKEN ${k.token_no || ''}` : `${TYPE_LABEL[k.order_type].toUpperCase()} · TOKEN ${k.token_no || ''}`;
   $('#receipt').innerHTML = `<div class="c rname">${esc(k.station.toUpperCase())}</div><div class="c kothead">${head}</div>
     <div class="c">Order #${k.order_id} · ticket ${k.revision}${k.kind === 'change' ? ' · CHANGE' : ''}</div><div class="c">${k.created_at} · ${esc(k.waiter || '')}</div><hr>
     ${k.lines.map((l) => `<div class="kl ${l.action === 'CANCEL' ? 'kcancel' : ''}"><b>${l.action === 'CANCEL' ? 'CANCEL ' : k.kind === 'change' ? 'ADD ' : ''}${l.qty} × ${esc(l.item_name)}</b>
@@ -834,7 +907,8 @@ let whTimer = null;
 RENDER.warehouse = guard(async () => {
   clearInterval(whTimer);
   const kitchenOnly = state.user.role === 'kitchen';
-  const tabs = kitchenOnly ? [['check', 'Checkpoints']] : [['locs', 'Warehouses & stages'], ['pipe', 'Pipelines'], ['check', 'Checkpoints'], ['live', 'Live stock sheet'], ['mat', 'Materials'], ['hist', 'History']];
+  const tabs = kitchenOnly ? [['check', 'Weigh in & out']] : state.user.role === 'warehouse' ? [['check', 'Weigh in & out'], ['live', 'Stock now'], ['hist', 'History']]
+    : [['check', 'Weigh in & out'], ['live', 'Stock now'], ['locs', 'Warehouses'], ['pipe', 'Pipelines'], ['mat', 'Materials'], ['hist', 'History']];
   if (!tabs.some(([k]) => k === state.whTab)) state.whTab = tabs[0][0];
   const v = $('#view-warehouse');
   v.innerHTML = `<div class="row-between"><h2>${kitchenOnly ? 'Kitchen stock' : 'Warehouse & pipeline'}</h2><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${state.whTab === k ? 'active' : ''}">${l}</button>`).join('')}</div></div><div id="whBody"></div>`;
@@ -881,7 +955,7 @@ function downloadCsv(d) {
 async function whCheckpoints() {
   if (state.cpLoc) return checkpoint(state.cpLoc);
   const locs = (await api('GET', '/api/locations')).filter((l) => l.active && (state.user.role !== 'kitchen' || l.kind === 'kitchen'));
-  $('#whBody').innerHTML = `<p class="muted">Pick where you are. Each stage records what arrives, what it processes, what it sends on and what is wasted.</p>
+  $('#whBody').innerHTML = `<p class="muted">Tap the warehouse or stage you are standing at. Weigh what arrives, weigh again after processing; the difference is counted as waste.</p>
     <div class="cpgrid">${locs.map((l) => `<button class="cpcard ${l.kind}" data-id="${l.id}"><span class="pill">${KIND_LABEL[l.kind]}</span><b>${esc(l.name)}</b>
       <span class="muted small">${l.materials} materials · ${money(l.value)}</span>${l.incoming ? `<span class="pill warn">${l.incoming} arriving</span>` : ''}</button>`).join('')}</div>`;
   $$('.cpcard').forEach((b) => (b.onclick = () => { state.cpLoc = Number(b.dataset.id); checkpoint(state.cpLoc); }));
@@ -894,9 +968,9 @@ const checkpoint = guard(async (id) => {
   b.innerHTML = `<div class="row-between"><button class="btn ghost" id="cpBack">← All checkpoints</button><button class="btn small" id="cpRef">Refresh</button></div>
     <h2 style="margin-top:10px">${esc(l.name)} <span class="pill">${KIND_LABEL[l.kind]}</span></h2>
     <div class="cpactions">
-      ${canBuy ? '<button class="btn accent" data-a="in">Received from supplier</button>' : ''}
+      ${canBuy ? '<button class="btn accent" data-a="in">Weigh in: arrived from supplier</button>' : ''}
       <button class="btn primary" data-a="send">Send to next stage</button>
-      ${l.kind === 'process' || l.kind === 'kitchen' ? '<button class="btn hot" data-a="proc">Record processing</button>' : ''}
+      ${l.kind === 'process' || l.kind === 'kitchen' ? '<button class="btn hot" data-a="proc">Weigh after processing</button>' : ''}
       ${l.kind !== 'warehouse' ? '<button class="btn" data-a="use">Used here</button>' : ''}
       <button class="btn" data-a="waste">Waste</button><button class="btn" data-a="count">Count stock</button></div>
     ${d.incoming.length ? `<div class="panel arrive"><h3>Arriving here · confirm what you actually received</h3>${d.incoming.map((t) => `
@@ -1341,6 +1415,44 @@ RENDER.cash = guard(async () => {
 });
 
 // ================= MONTHLY AUDIT REPORT (admin) =================
+RENDER.sales = guard(async () => {
+  const v = $('#view-sales'), d0 = today();
+  const r = state.salesRange || { from: d0, to: d0, label: 'Today' };
+  const range = (label) => { const d = new Date(d0 + 'T12:00:00'); const iso = (x) => x.toISOString().slice(0, 10);
+    if (label === 'Today') return { from: d0, to: d0, label };
+    if (label === 'Yesterday') { d.setDate(d.getDate() - 1); return { from: iso(d), to: iso(d), label }; }
+    if (label === 'This week') { const s = new Date(d); s.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return { from: iso(s), to: d0, label }; }
+    return { from: d0.slice(0, 8) + '01', to: d0, label: 'This month' }; };
+  const x = await api('GET', `/api/reports/sales?from=${r.from}&to=${r.to}`), t = x.totals;
+  const net = t.total - t.refunds;
+  const praSent = x.pra.filter((p) => ['sent', 'ok', 'done'].includes(p.st)).reduce((a, p) => a + p.n, 0), praAll = x.pra.reduce((a, p) => a + p.n, 0);
+  v.innerHTML = `<div class="row-between no-print"><h2>Sales report</h2><div class="row">
+      <div class="tabs">${['Today', 'Yesterday', 'This week', 'This month'].map((l) => `<button data-rg="${l}" class="${r.label === l ? 'active' : ''}">${l}</button>`).join('')}</div>
+      <label class="small">From <input type="date" id="srFrom" value="${r.from}"></label><label class="small">To <input type="date" id="srTo" value="${r.to}"></label>
+      <button class="btn small" id="srGo">Show</button><button class="btn small" id="srPrint">Print</button></div></div>
+    <p class="muted">${r.from === r.to ? r.from : r.from + ' to ' + r.to} · ${t.orders} paid orders</p>
+    <div class="tiles">${tile('Total sales', money(t.total), 'hl')}${tile('💵 Cash', money(t.cash))}${tile('💳 Card', money(t.card))}${t.online ? tile('Online', money(t.online)) : ''}
+      ${tile(`GST / tax (${x.tax_percent}%)`, money(t.tax))}${tile('Discounts', money(t.discount))}${tile('Refunds', money(t.refunds))}</div>
+    <div class="grid2">
+      <div class="panel"><h3>Money</h3><table class="tbl"><tbody>
+        <tr><td>Food sales (before tax)</td><td class="n">${money(t.gross)}</td></tr><tr><td>− Discounts</td><td class="n">${money(t.discount)}</td></tr>
+        <tr><td>+ GST / sales tax</td><td class="n">${money(t.tax)}</td></tr>${t.delivery ? `<tr><td>+ Delivery charges</td><td class="n">${money(t.delivery)}</td></tr>` : ''}
+        <tr><td><b>Total collected</b></td><td class="n"><b>${money(t.total)}</b></td></tr><tr><td>− Refunds</td><td class="n">${money(t.refunds)}</td></tr>
+        <tr><td><b>Net sales</b></td><td class="n"><b>${money(net)}</b></td></tr>
+        <tr><td>− Expenses</td><td class="n">${money(x.expenses)}</td></tr><tr><td>Stock wasted (cost)</td><td class="n">${money(x.waste)}</td></tr></tbody></table></div>
+      <div class="panel"><h3>How it was paid</h3><table class="tbl"><tbody>
+        <tr><td>💵 Cash</td><td class="n">${money(t.cash)}</td><td class="n muted">${t.total ? Math.round((t.cash / t.total) * 100) : 0}%</td></tr>
+        <tr><td>💳 Card</td><td class="n">${money(t.card)}</td><td class="n muted">${t.total ? Math.round((t.card / t.total) * 100) : 0}%</td></tr>
+        ${t.online ? `<tr><td>Online</td><td class="n">${money(t.online)}</td><td></td></tr>` : ''}</tbody></table>
+        <h3 class="mt">By order type</h3><table class="tbl"><tbody>${x.byType.map((b) => `<tr><td>${TYPE_LABEL[b.order_type]}</td><td class="n">${b.orders}</td><td class="n">${money(b.amount)}</td></tr>`).join('') || '<tr><td class="empty">—</td></tr>'}</tbody></table>
+        <h3 class="mt">PRA</h3><p class="small">${x.pra_on ? `${praSent} of ${praAll} invoices sent to PRA` : 'Sending invoices to PRA is off (Settings → Taxes &amp; PRA).'}</p></div></div>
+    ${x.byDay.length > 1 ? `<div class="panel"><h3>Day by day</h3><table class="tbl"><thead><tr><th>Day</th><th class="n">Orders</th><th class="n">Cash</th><th class="n">Card</th><th class="n">GST</th><th class="n">Total</th></tr></thead><tbody>
+      ${x.byDay.map((d) => `<tr><td>${d.day}</td><td class="n">${d.orders}</td><td class="n">${money(d.cash)}</td><td class="n">${money(d.card)}</td><td class="n">${money(d.tax)}</td><td class="n"><b>${money(d.amount)}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="panel"><h3>Best sellers</h3><table class="tbl"><tbody>${x.top.map((i) => `<tr><td>${esc(i.item_name)}</td><td class="n">${i.qty}</td><td class="n">${money(i.amount)}</td></tr>`).join('') || '<tr><td class="empty">No sales yet</td></tr>'}</tbody></table></div>`;
+  $$('[data-rg]', v).forEach((b) => (b.onclick = () => { state.salesRange = range(b.dataset.rg); RENDER.sales(); }));
+  $('#srGo').onclick = () => { state.salesRange = { from: $('#srFrom').value, to: $('#srTo').value, label: '' }; RENDER.sales(); };
+  $('#srPrint').onclick = () => doPrint('p-report');
+});
 RENDER.report = guard(async () => {
   const month = state.repMonth || thisMonth();
   const r = await api('GET', '/api/reports/monthly?month=' + month);
@@ -1566,7 +1678,7 @@ RENDER.audit = guard(async () => {
 RENDER.users = guard(async () => {
   const [users, stations] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/stations')]);
   const v = $('#view-users');
-  const roleOpts = (sel) => Object.entries(ROLE_LABEL).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');
+  const roleOpts = (sel) => Object.entries(ROLE_LABEL).filter(([k]) => NEW_ROLES.includes(k) || k === sel).map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');
   const stOpts = (sel) => `<option value="">All stations</option>` + stations.filter((s) => s.active).map((s) => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
   v.innerHTML = `<h2>Users &amp; logins</h2>
     <div class="panel"><table class="tbl small"><tbody>
@@ -1812,7 +1924,7 @@ RENDER.settings = guard(async () => {
   const [s, lic] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/license')]);
   state.settings = s; state.license = lic;
   const tab = state.setTab || 'general', v = $('#view-settings');
-  const TABS = [['general', 'Restaurant'], ['brand', 'Name, logo & colours'], ['tax', 'Taxes & PRA'], ['online', 'Online ordering & QR'], ['controls', 'Controls'], ['license', 'License & plan']];
+  const TABS = [['general', 'Restaurant'], ['brand', 'Name, logo & colours'], ['tax', 'Taxes & PRA'], ['controls', 'Controls'], ['license', 'License & plan']];
   const f = (k, l, t = 'text', extra = '') => `<label>${l}<input name="${k}" type="${t}" value="${esc(s[k] ?? '')}" ${t === 'number' ? 'min="0" step="any"' : ''} ${extra}></label>`;
   const sel = (k, l, opts) => `<label>${l}<select name="${k}">${opts.map(([v2, t]) => `<option value="${v2}" ${String(s[k]) === String(v2) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
   v.innerHTML = `<div class="row-between"><h2>Settings</h2><div class="tabs">${TABS.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'active' : ''}">${l}</button>`).join('')}</div></div><div id="setBody"></div>`;

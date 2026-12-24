@@ -95,9 +95,26 @@ V.licenses = guard(async () => {
   });
 });
 V.customers = guard(async () => {
-  const rows = await api('/api/admin/customers');
-  $('#main').innerHTML = `<h2>Customers</h2><div class="card scroll"><table><thead><tr><th>Restaurant</th><th>Name</th><th>Email</th><th>Phone</th><th>City</th><th>Licenses</th><th>Paid</th><th>Since</th></tr></thead><tbody>
-    ${rows.map((c) => `<tr><td><b>${esc(c.restaurant)}</b></td><td>${esc(c.name)}</td><td>${esc(c.email)}</td><td>${esc(c.phone || '')}</td><td>${esc(c.city || '')}</td><td>${c.licenses}</td><td>${money(c.paid)}</td><td>${c.created_at.slice(0, 10)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">None yet</td></tr>'}</tbody></table></div>`;
+  const rows = await api('/api/admin/customers'), plan = (await api('/api/plans'))[0];
+  $('#main').innerHTML = `<h2>Customers</h2>
+    <div class="card small">A customer paid you (SadaPay screenshot on WhatsApp)? Press <b>Monthly key</b> or <b>One-time key</b> on their row. The key is made for their account and shows in their account page; send it to them on WhatsApp too.</div>
+    <input id="cFind" placeholder="Search name, email, phone or restaurant" style="max-width:360px;margin-bottom:10px">
+    <div class="card scroll"><table><thead><tr><th>Restaurant</th><th>Name</th><th>Email</th><th>Phone</th><th>Keys</th><th>Paid</th><th>Since</th><th>Make a key</th></tr></thead><tbody>
+    ${rows.map((c) => `<tr data-find="${esc([c.restaurant, c.name, c.email, c.phone].join(' ').toLowerCase())}"><td><b>${esc(c.restaurant)}</b></td><td>${esc(c.name)}</td><td>${esc(c.email)}</td><td>${esc(c.phone || '')}</td><td>${c.licenses}</td><td>${money(c.paid)}</td><td>${c.created_at.slice(0, 10)}</td>
+      <td><div class="row"><button class="btn primary" data-key="monthly" data-email="${esc(c.email)}" data-r="${esc(c.restaurant || '')}" data-ph="${esc(c.phone || '')}">Monthly key</button>
+      <button class="btn" data-key="lifetime" data-email="${esc(c.email)}" data-r="${esc(c.restaurant || '')}" data-ph="${esc(c.phone || '')}">One-time key</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No customers yet.</td></tr>'}</tbody></table></div>`;
+  $('#cFind').oninput = () => { const q = $('#cFind').value.trim().toLowerCase(); $$('[data-find]').forEach((tr) => (tr.style.display = !q || tr.dataset.find.includes(q) ? '' : 'none')); };
+  $$('[data-key]').forEach((b) => (b.onclick = guard(async () => {
+    const kind = b.dataset.key, amount = kind === 'lifetime' ? plan.lifetime_price : plan.monthly_price;
+    const note = prompt(`Make a ${kind === 'lifetime' ? 'ONE-TIME (never ends)' : 'MONTHLY (30 days from when it is entered)'} key for ${b.dataset.email}?\nAmount: ${money(amount)}\n\nAdd a note (e.g. SadaPay transaction ID):`, 'SadaPay'); if (note === null) return;
+    const r = await api('/api/admin/licenses', 'POST', { email: b.dataset.email, restaurant: b.dataset.r, plan: plan.code, kind, amount, note });
+    const d = b.dataset.ph.replace(/\D/g, ''), wa = d ? `https://wa.me/${d.startsWith('0') ? '92' + d.slice(1) : d}?text=${encodeURIComponent(`Assalam o Alaikum! Payment received, thank you. Your Zynverix POS ${kind === 'lifetime' ? 'one-time (lifetime)' : 'monthly'} license key is:\n\n${r.code}\n\nEnter it in Zynverix POS: Settings → License → Activate key (or on the setup screen).`)}` : '';
+    $('#main').insertAdjacentHTML('afterbegin', `<div class="card" style="border:2px solid #2ee6a6"><b>Key made for ${esc(b.dataset.email)}</b>
+      <div style="font:800 26px ui-monospace,Consolas,monospace;letter-spacing:.06em;margin:8px 0">${esc(r.code)}</div>
+      <div class="row"><button class="btn" id="kCopy">Copy key</button>${wa ? `<a class="btn primary" target="_blank" rel="noopener" href="${wa}">Send on WhatsApp</a>` : ''}</div></div>`);
+    $('#kCopy').onclick = () => navigator.clipboard.writeText(r.code).then(() => toast('Key copied'), () => prompt('Key', r.code));
+    window.scrollTo(0, 0);
+  })));
 });
 V.payments = guard(async () => {
   const rows = await api('/api/admin/payments');
