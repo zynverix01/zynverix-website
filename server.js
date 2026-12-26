@@ -42,6 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_pay_tracker ON payments(tracker);
 CREATE TABLE IF NOT EXISTS device_links (token TEXT PRIMARY KEY, customer_id INTEGER NOT NULL, device_id TEXT NOT NULL, device TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS signup_codes (email TEXT PRIMARY KEY, name TEXT, phone TEXT, restaurant TEXT, city TEXT, password_hash TEXT NOT NULL, otp TEXT NOT NULL,
   otp_at TEXT NOT NULL DEFAULT (datetime('now')), tries INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS unlinked_pcs (device_id TEXT PRIMARY KEY, device TEXT, asked_at TEXT NOT NULL DEFAULT (datetime('now')), tries INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS account_resets (customer_id INTEGER PRIMARY KEY, otp TEXT NOT NULL, otp_at TEXT NOT NULL DEFAULT (datetime('now')), tries INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS owner_resets (code TEXT PRIMARY KEY, customer_id INTEGER NOT NULL, device_id TEXT NOT NULL, device TEXT, status TEXT NOT NULL DEFAULT 'pending',
   otp TEXT, otp_at TEXT, tries INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), approved_at TEXT);`);
@@ -418,8 +419,13 @@ const resetPass = (r) => { Q(`UPDATE owner_resets SET status='used' WHERE code=?
   return license.sign({ purpose: 'owner_reset', device_id: r.device_id, rid: r.code, exp: new Date(Date.now() + 15 * 60000).toISOString() }, PRIVATE_KEY); };
 app.post('/api/reset/start', limit(10), wrap((req) => {
   const dev = str(req.body?.device_id); if (!dev) throw new E('Update Zynverix POS to use this');
-  const l = Q(`SELECT customer_id FROM licenses WHERE device_id=? ORDER BY activated_at DESC`).get(dev);
-  if (!l) throw new E('This PC is not linked to a Zynverix account, so it cannot be reset online. Contact Zynverix for help.', 404);
+  const l = Q(`SELECT customer_id FROM licenses WHERE device_id=? ORDER BY activated_at DESC`).get(dev)
+    || Q(`SELECT customer_id FROM device_links WHERE device_id=? ORDER BY created_at DESC`).get(dev);
+  if (!l) { // remember it so Zynverix can link this PC to the right customer from the admin console
+    Q(`INSERT INTO unlinked_pcs(device_id, device) VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET asked_at=datetime('now'), tries=tries+1, device=excluded.device`).run(dev, str(req.body?.device).slice(0, 80) || 'Restaurant PC');
+    notify('A POS owner forgot the password on a PC that is not linked', { device: str(req.body?.device) || '', pc_code: dev.slice(-6).toUpperCase(), note: 'Admin console → Password codes → Link this PC' });
+    throw new E(`This PC is not linked to an online account yet. Contact Zynverix on WhatsApp and say your PC code: ${dev.slice(-6).toUpperCase()}. Once we link it, press this button again.`, 404);
+  }
   const c = Q('SELECT * FROM customers WHERE id=?').get(l.customer_id), code = crypto.randomBytes(16).toString('hex');
   Q('INSERT INTO owner_resets(code, customer_id, device_id, device) VALUES (?,?,?,?)').run(code, c.id, dev, str(req.body?.device).slice(0, 80) || 'Restaurant PC');
   const at = c.email.indexOf('@');
@@ -459,6 +465,27 @@ app.post('/api/reset/verify', limit(20), wrap((req) => {
   if (String(req.body?.otp || '').replace(/\D/g, '') !== r.otp) { Q('UPDATE owner_resets SET tries=tries+1 WHERE code=?').run(r.code); throw new E('That code is not right'); }
   const c = Q('SELECT email FROM customers WHERE id=?').get(r.customer_id); log(c.email, 'owner_reset_by_code', r.code, {});
   return { status: 'approved', pass: resetPass(r) };
+}));
+app.get('/api/admin/unlinked-pcs', wrap((req) => { asAdmin(req);
+  return Q(`SELECT u.*, (SELECT 1 FROM device_links d WHERE d.device_id=u.device_id) linked FROM unlinked_pcs u ORDER BY asked_at DESC LIMIT 30`).all()
+    .filter((u) => !u.linked && !Q('SELECT 1 FROM licenses WHERE device_id=?').get(u.device_id)).map((u) => ({ ...u, pc_code: u.device_id.slice(-6).toUpperCase() })); }));
+app.post('/api/admin/unlinked-pcs/link', wrap((req) => { const a = asAdmin(req);
+  const u = Q('SELECT * FROM unlinked_pcs WHERE device_id=?').get(str(req.body?.device_id)); if (!u) throw new E('PC not found');
+  const c = Q('SELECT * FROM customers WHERE email=?').get(str(req.body?.email).toLowerCase()); if (!c) throw new E('No customer with that email. They must sign up first.');
+  Q('INSERT INTO device_links(token, customer_id, device_id, device) VALUES (?,?,?,?)').run('AL-' + crypto.randomBytes(24).toString('hex'), c.id, u.device_id, u.device);
+  log(a.email, 'pc_linked', null, { email: c.email, device: u.device }); return { ok: true };
+}));
+app.delete('/api/admin/customers/:id', wrap((req) => { const a = asAdmin(req);
+  const c = Q('SELECT * FROM customers WHERE id=?').get(Number(req.params.id)); if (!c) throw new E('Customer not found', 404);
+  if (str(req.body?.confirm).toLowerCase() !== c.email.toLowerCase()) throw new E('Type the customer email to confirm');
+  db.exec('BEGIN');
+  try {
+    for (const t of ['licenses', 'payments', 'device_links', 'account_resets', 'owner_resets']) Q(`DELETE FROM ${t} WHERE customer_id=?`).run(c.id);
+    Q(`DELETE FROM sessions WHERE kind='customer' AND ref_id=?`).run(c.id); Q('DELETE FROM connect_codes WHERE customer_id=?').run(c.id);
+    Q('DELETE FROM signup_codes WHERE email=?').run(c.email); Q('DELETE FROM customers WHERE id=?').run(c.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  log(a.email, 'customer_deleted', null, { email: c.email, restaurant: c.restaurant }); return { ok: true };
 }));
 app.get('/api/admin/resets', wrap((req) => { asAdmin(req); // backup: codes stay visible here in case an email does not arrive
   const pos = Q(`SELECT r.code, r.device, r.status, r.otp, r.otp_at, c.name, c.email, c.phone, c.restaurant FROM owner_resets r JOIN customers c ON c.id=r.customer_id

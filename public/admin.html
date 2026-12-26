@@ -19,6 +19,7 @@ main{padding:24px;display:flex;flex-direction:column;gap:16px}
 td .btn{padding:6px 10px;min-height:32px;font-size:13px}
 .feats{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px}.feats label{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-weight:500}
 .feats input{width:auto}
+.btn.danger{color:#b42318;border-color:#f3b4ae}.btn.danger:hover{background:#fde8e8}
 </style></head>
 <body>
 <div id="loginBox" style="min-height:100vh;display:grid;place-items:center" class="hidden"><form class="card" id="login" style="width:min(400px,92vw);display:flex;flex-direction:column;gap:12px">
@@ -50,16 +51,23 @@ $$('aside [data-v]').forEach((b) => (b.onclick = () => { $$('aside [data-v]').fo
 const tile = (k, v, c = '') => `<div class="tile ${c}"><div class="k">${k}</div><div class="v">${v}</div></div>`;
 const V = {};
 V.resets = guard(async () => {
-  const rows = await api('/api/admin/resets');
+  const [rows, pcs] = await Promise.all([api('/api/admin/resets'), api('/api/admin/unlinked-pcs')]);
   const wa = (r) => { const d = String(r.phone || '').replace(/\D/g, ''), n = d.startsWith('0') ? '92' + d.slice(1) : d;
     return `https://wa.me/${n}?text=${encodeURIComponent(`Zynverix: your password reset code is ${r.otp}. It works for 30 minutes. Do not share it with anyone.`)}`; };
   $('#main').innerHTML = `<h2>Password reset codes</h2>${''}
     <div class="card small">When a customer forgets their POS owner password or their online account password and asks for a code, it is emailed to them automatically. The codes also show here as a backup: if an owner says the email did not arrive, check it is really them, then send the code by WhatsApp. Codes work for 30 minutes.</div>
+    ${pcs.length ? `<div class="card" style="border:2px solid #f59e0b"><b>PCs that are not linked to a customer</b>
+      <div class="small muted">An owner forgot the POS password on these PCs, but the PC is not linked to an online account (set up with an older version). Check who it is (they tell you the PC code on WhatsApp), type their email and press Link. Then they press "Owner forgot the password?" again.</div>
+      <table><thead><tr><th>PC code</th><th>PC name</th><th>Asked</th><th>Customer email</th><th></th></tr></thead><tbody>
+      ${pcs.map((u) => `<tr><td><b style="font:800 16px ui-monospace,Consolas,monospace">${esc(u.pc_code)}</b></td><td>${esc(u.device || '')}</td><td>${esc(u.asked_at.slice(0, 16))}</td>
+        <td><input data-pce="${esc(u.device_id)}" type="email" placeholder="customer@email.com" style="min-width:220px"></td><td><button class="btn primary" data-link="${esc(u.device_id)}">Link this PC</button></td></tr>`).join('')}</tbody></table></div>` : ''}
     <div class="card scroll"><table><thead><tr><th>Asked</th><th>Restaurant</th><th>Phone</th><th>Code</th><th>For</th><th>Status</th><th></th></tr></thead><tbody>
     ${rows.map((r) => `<tr><td>${esc(r.otp_at.slice(0, 16))}</td><td><b>${esc(r.restaurant || '')}</b><div class="muted small">${esc(r.name || '')} · ${esc(r.email)}</div></td><td>${esc(r.phone)}</td>
       <td><b style="font:800 18px ui-monospace,Consolas,monospace;letter-spacing:.1em">${r.live ? esc(r.otp) : '——'}</b></td><td class="small">${esc(r.what)}${r.device ? `<div class="muted">${esc(r.device)}</div>` : ''}</td>
       <td>${r.status === 'used' ? '<span class="pill ok">used</span>' : r.live ? '<span class="pill warn">waiting</span>' : '<span class="pill">ran out</span>'}</td>
       <td>${r.live && r.phone ? `<a class="btn" target="_blank" rel="noopener" href="${wa(r)}">Send on WhatsApp</a>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No requests yet.</td></tr>'}</tbody></table></div>`;
+  $$('[data-link]').forEach((b) => (b.onclick = guard(async () => { const em = $(`[data-pce="${b.dataset.link}"]`).value.trim(); if (!em) return toast('Type the customer email');
+    await api('/api/admin/unlinked-pcs/link', 'POST', { device_id: b.dataset.link, email: em }); toast('PC linked. Ask them to press "Owner forgot the password?" again.'); V.resets(); })));
 });
 V.overview = guard(async () => {
   const d = await api('/api/admin/overview');
@@ -102,7 +110,13 @@ V.customers = guard(async () => {
     <div class="card scroll"><table><thead><tr><th>Restaurant</th><th>Name</th><th>Email</th><th>Phone</th><th>Keys</th><th>Paid</th><th>Since</th><th>Make a key</th></tr></thead><tbody>
     ${rows.map((c) => `<tr data-find="${esc([c.restaurant, c.name, c.email, c.phone].join(' ').toLowerCase())}"><td><b>${esc(c.restaurant)}</b></td><td>${esc(c.name)}</td><td>${esc(c.email)}</td><td>${esc(c.phone || '')}</td><td>${c.licenses}</td><td>${money(c.paid)}</td><td>${c.created_at.slice(0, 10)}</td>
       <td><div class="row"><button class="btn primary" data-key="monthly" data-email="${esc(c.email)}" data-r="${esc(c.restaurant || '')}" data-ph="${esc(c.phone || '')}">Monthly key</button>
-      <button class="btn" data-key="lifetime" data-email="${esc(c.email)}" data-r="${esc(c.restaurant || '')}" data-ph="${esc(c.phone || '')}">One-time key</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No customers yet.</td></tr>'}</tbody></table></div>`;
+      <button class="btn" data-key="lifetime" data-email="${esc(c.email)}" data-r="${esc(c.restaurant || '')}" data-ph="${esc(c.phone || '')}">One-time key</button>
+      <button class="btn danger" data-del="${c.id}" data-email="${esc(c.email)}" title="Delete this customer, their keys and payments">Delete</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="muted">No customers yet.</td></tr>'}</tbody></table></div>`;
+  $$('[data-del]').forEach((b) => (b.onclick = guard(async () => {
+    const typed = prompt(`DELETE ${b.dataset.email}?\n\nThis removes the customer, all their license keys (their POS stops on its next check) and their payment records. It cannot be undone.\n\nType the customer's email to confirm:`);
+    if (typed === null) return;
+    await api('/api/admin/customers/' + b.dataset.del, 'DELETE', { confirm: typed.trim() }); toast('Customer deleted'); V.customers();
+  })));
   $('#cFind').oninput = () => { const q = $('#cFind').value.trim().toLowerCase(); $$('[data-find]').forEach((tr) => (tr.style.display = !q || tr.dataset.find.includes(q) ? '' : 'none')); };
   $$('[data-key]').forEach((b) => (b.onclick = guard(async () => {
     const kind = b.dataset.key, amount = kind === 'lifetime' ? plan.lifetime_price : plan.monthly_price;
