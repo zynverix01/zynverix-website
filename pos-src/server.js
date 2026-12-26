@@ -53,6 +53,18 @@ const api = createApi(db, {
 backup();
 setInterval(backup, 60 * 60 * 1000);
 
+// This PC's own id lives in a file next to the data, so it never moves with a restaurant brought back from a backup
+// (a license stays on the PC it was issued for). Sign-in details for the restaurant just brought back are applied here too.
+const PC_FILE = path.join(DATA_DIR, 'pc-id.txt'), AFTER_FILE = path.join(DATA_DIR, 'after-restart.json');
+const putSetting = (k, v) => db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v));
+{
+  let pc = ''; try { pc = fs.readFileSync(PC_FILE, 'utf8').trim(); } catch {}
+  if (!pc) { pc = api.license.installId(); fs.writeFileSync(PC_FILE, pc); }
+  putSetting('install_id', pc);
+  try { const a = JSON.parse(fs.readFileSync(AFTER_FILE, 'utf8')); for (const k of ['account_token', 'owner_email']) if (a[k]) putSetting(k, a[k]); } catch {}
+  try { fs.unlinkSync(AFTER_FILE); } catch {}
+}
+
 // Kitchen printer worker: sends queued kitchen tickets to network thermal printers (raw ESC/POS on port 9100)
 const net = require('net');
 function sendToPrinter(printer, text) {
@@ -192,9 +204,23 @@ app.get('/api/public/connect/poll', async (req, res) => {
   if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
   try {
     const r = await fetch(`${PORTAL_URL}/api/connect/poll?code=${encodeURIComponent(String(req.query.code || ''))}`, { signal: AbortSignal.timeout(10000) });
-    res.status(r.status).json(await r.json());
+    const d = await r.json();
+    if (d.status === 'approved' && d.email) signedIn = { email: String(d.email).toLowerCase(), token: d.account_token, backup: d.backup || null, at: Date.now() }; // Zynverix confirmed who signed in
+    res.status(r.status).json(d);
   } catch { res.status(503).json({ error: 'offline' }); }
 });
+// "Sign in with email instead": email + password typed right on the POS
+app.post('/api/public/connect/password', async (req, res) => {
+  if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
+  try {
+    const r = await fetch(`${PORTAL_URL}/api/connect/password`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ email: String(req.body?.email || ''), password: String(req.body?.password || ''), device: `${require('os').hostname()} (Zynverix POS)`, device_id: api.license.installId() }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.status === 'approved') signedIn = { email: String(d.email).toLowerCase(), token: d.account_token, backup: d.backup || null, at: Date.now() };
+    res.status(r.status).json(d);
+  } catch { res.status(503).json({ error: 'No internet connection. Connect to the internet to sign in.' }); }
+});
+app.get('/api/public/portal', (req, res) => res.json({ url: PORTAL_URL }));
 app.use(express.static(path.join(__dirname, 'public')));
 // Simple protection for the public ordering endpoints (per IP)
 const hits = new Map();
@@ -208,32 +234,96 @@ setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.so
 // Customer pages: table QR / online menu and order tracking
 app.get(['/order', '/order/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'order.html')));
 app.get('/track/:token', (req, res) => res.sendFile(path.join(__dirname, 'public', 'track.html')));
-// ---- sign in with another account: keep a copy of this restaurant, then start setup again (owner only) ----
-let restarting = false;
-app.post('/api/public/start-fresh', (req, res) => {
-  try {
-    if (restarting) return res.status(409).json({ error: 'Already starting over' });
-    if (String(req.body?.confirm || '').trim().toUpperCase() !== 'ERASE') return res.status(400).json({ error: 'Type ERASE to confirm' });
-    let login;
-    try { login = api.handle('POST', '/api/login', null, { username: req.body?.username, password: req.body?.password }); }
-    catch { return res.status(401).json({ error: 'Wrong owner username or password. Forgot it? Use "Owner forgot the password?" first.' }); }
-    try { api.handle('POST', '/api/logout', null, {}, login.token); } catch {}
-    if (login.user.role !== 'admin') return res.status(403).json({ error: 'Only the owner (admin) can do this' });
-    const OLD = path.join(DATA_DIR, 'old-restaurants'); fs.mkdirSync(OLD, { recursive: true });
+// ---- switch restaurant on this PC ----
+// "Sign in with another account" saves the whole restaurant on this PC (under the online account that owns it) and starts setup again.
+// When someone later signs in with that account on the setup screen, the POS offers to bring the saved restaurant back.
+let restarting = false, signedIn = null;
+const SAVED = path.join(DATA_DIR, 'old-restaurants'), SAVED_INDEX = path.join(SAVED, 'restaurants.json');
+const savedList = () => { try { return JSON.parse(fs.readFileSync(SAVED_INDEX, 'utf8')); } catch { return []; } };
+const saveList = (l) => { fs.mkdirSync(SAVED, { recursive: true }); fs.writeFileSync(SAVED_INDEX, JSON.stringify(l, null, 1)); };
+const setting = (k) => { try { return db.prepare('SELECT value FROM settings WHERE key=?').get(k)?.value || ''; } catch { return ''; } };
+// close the data, put `fromFile` in its place (or nothing, for a fresh setup) and start a new copy of the POS on the same port
+function restartWith(fromFile) {
+  restarting = true;
+  setTimeout(() => {
+    try { db.close(); } catch {}
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
-    const copy = path.join(OLD, `restaurant-${stamp}.db`);
-    db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`); // a full copy of everything, kept on this PC
-    restarting = true;
-    res.json({ ok: true, saved_copy: copy });
-    setTimeout(() => { // close the data, move it aside, and start a fresh copy of the POS on the same port
-      try { db.close(); } catch {}
-      for (const f of ['pos.db', 'pos.db-wal', 'pos.db-shm']) { try { fs.renameSync(path.join(DATA_DIR, f), path.join(OLD, `${f}.${stamp}`)); } catch {} }
-      server.close();
-      const child = require('child_process').spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { cwd: process.cwd(), env: process.env, detached: true, stdio: 'ignore', windowsHide: true });
-      child.unref();
-      setTimeout(() => process.exit(0), 300);
-    }, 400);
+    for (const f of ['pos.db', 'pos.db-wal', 'pos.db-shm']) { try { fs.renameSync(path.join(DATA_DIR, f), path.join(SAVED, `replaced-${stamp}-${f}`)); } catch {} }
+    if (fromFile) fs.copyFileSync(fromFile, DB_FILE);
+    server.close();
+    require('child_process').spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { cwd: process.cwd(), env: process.env, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    setTimeout(() => process.exit(0), 300);
+  }, 400);
+}
+// ---- online backup: the whole restaurant is sent to the owner's Zynverix account every 5 minutes (when something changed) ----
+const zlib = require('zlib');
+let lastOnline = { at: null, ok: null, error: '' }, sentMtime = 0, backingUp = null;
+const dataMtime = () => Math.max(...['pos.db', 'pos.db-wal'].map((f) => { try { return fs.statSync(path.join(DATA_DIR, f)).mtimeMs; } catch { return 0; } }));
+function backupOnline(force) {
+  if (backingUp) return backingUp;
+  backingUp = (async () => {
+    try {
+      if (restarting && !force) return { skipped: true };
+      if (setupOpen()) return { skipped: true };
+      const tok = setting('account_token'); if (!tok) return { skipped: true, error: 'not signed in' };
+      const m = dataMtime(); if (!force && m === sentMtime) return { skipped: true };
+      const tmp = path.join(DATA_DIR, 'online-backup.tmp'); try { fs.unlinkSync(tmp); } catch {}
+      db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`); const gz = zlib.gzipSync(fs.readFileSync(tmp)); fs.unlinkSync(tmp);
+      const r = await fetch(`${PORTAL_URL}/api/backup/upload`, { method: 'POST', body: gz, signal: AbortSignal.timeout(90000),
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Account-Token': tok, 'X-Device-Id': api.license.installId(), 'X-Restaurant': encodeURIComponent(setting('restaurant_name')) } });
+      const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'The online backup failed');
+      sentMtime = m; lastOnline = { at: new Date().toISOString(), ok: true, error: '' }; return { ok: true };
+    } catch (e) {
+      lastOnline = { ...lastOnline, ok: false, error: /fetch|timeout|abort/i.test(e.name + e.message) ? 'No internet. It is saved on this PC and goes online when the internet is back.' : e.message };
+      return { ok: false, error: lastOnline.error };
+    } finally { backingUp = null; }
+  })();
+  return backingUp;
+}
+setTimeout(() => backupOnline(), 30000); setInterval(() => backupOnline(), 5 * 60000);
+app.get('/api/public/backup-status', (req, res) => res.json({ ...lastOnline, signed_in: !!setting('account_token'), email: setting('owner_email'), restaurant: setting('restaurant_name') }));
+// "Sign in with another account": this restaurant is saved (on this PC and online) and the sign-in screen opens.
+// Nothing is deleted: signing in with this restaurant's account again brings it straight back.
+app.post('/api/public/sign-out', async (req, res) => {
+  try {
+    if (restarting) return res.status(409).json({ error: 'Already switching' });
+    if (setupOpen()) return res.status(409).json({ error: 'Nobody is signed in' });
+    const online = await backupOnline(true);
+    fs.mkdirSync(SAVED, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19), file = path.join(SAVED, `restaurant-${stamp}.db`);
+    db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`); // a full copy of everything, kept on this PC
+    let lic = {}; try { lic = api.license.state(); } catch {}
+    const email = (setting('owner_email') || lic.email || '').toLowerCase();
+    saveList([{ file: path.basename(file), restaurant: setting('restaurant_name') || 'Restaurant', email, saved_at: new Date().toISOString() }, ...savedList()]);
+    res.json({ ok: true, email: email || null, online: online.ok === true });
+    restartWith(null);
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// right after sign-in on the setup screen: open this account's restaurant if it has one (the newest copy, on this PC or online)
+app.post('/api/public/open-mine', async (req, res) => {
+  try {
+    if (!setupOpen()) return res.status(409).json({ error: 'This POS is already set up' });
+    if (restarting) return res.status(409).json({ error: 'Already opening' });
+    if (!signedIn || !signedIn.token || Date.now() - signedIn.at > 3600000) return res.status(401).json({ error: 'Sign in first' });
+    const list = savedList(), local = list.filter((x) => x.email && x.email === signedIn.email && fs.existsSync(path.join(SAVED, path.basename(x.file))))
+      .sort((x, y) => String(y.saved_at).localeCompare(String(x.saved_at)))[0];
+    const cloud = signedIn.backup;
+    if (!local && !cloud) return res.json({ found: false });
+    fs.writeFileSync(AFTER_FILE, JSON.stringify({ account_token: signedIn.token, owner_email: signedIn.email }));
+    if (local && (!cloud || String(local.saved_at) >= String(cloud.saved_at))) {
+      saveList(list.filter((x) => x !== local));
+      res.json({ found: true, restaurant: local.restaurant, from: 'pc' });
+      return restartWith(path.join(SAVED, path.basename(local.file)));
+    }
+    const r = await fetch(`${PORTAL_URL}/api/backup/latest`, { headers: { 'X-Account-Token': signedIn.token, 'X-Device-Id': api.license.installId() }, signal: AbortSignal.timeout(120000) });
+    if (!r.ok) { try { fs.unlinkSync(AFTER_FILE); } catch {} return res.status(r.status).json({ error: (await r.json().catch(() => ({}))).error || 'Could not download your restaurant' }); }
+    const data = zlib.gunzipSync(Buffer.from(await r.arrayBuffer()));
+    if (data.subarray(0, 16).toString('latin1') !== 'SQLite format 3\0') throw new Error('The online copy is damaged. Contact Zynverix support.');
+    fs.mkdirSync(SAVED, { recursive: true });
+    const file = path.join(SAVED, `online-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}.db`); fs.writeFileSync(file, data);
+    res.json({ found: true, restaurant: cloud.restaurant || 'your restaurant', from: 'online' });
+    restartWith(file);
+  } catch (e) { try { fs.unlinkSync(AFTER_FILE); } catch {} if (!res.headersSent) res.status(500).json({ error: e.message }); }
 });
 app.all('/api/*', (req, res) => {
   const h = req.headers.authorization || '';

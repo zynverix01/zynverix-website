@@ -108,21 +108,29 @@ const loginUI = (() => {
   };
   $('#lgBack').onclick = () => show();
   $('#lgManual').onclick = () => pass(null);
-  // sign in with another account: the owner clears this PC (a copy is kept) and setup starts again
+  // sign in with another account: this restaurant is saved (on this PC and online) and the sign-in screen opens
   {
     const card = (on) => { $('#loginForm').classList.toggle('hidden', on); $('#soCard').classList.toggle('hidden', !on); };
-    $('#lgOther').onclick = () => { if (window.DEMO) return toast('Not in the demo. Use "Reset demo" at the bottom instead.', true); $('#soErr').textContent = ''; card(true); $('#soUser').focus(); };
+    fetch('/api/public/backup-status').then((r) => r.json()).then((b) => {
+      if (b && b.ok && b.at) $('#lgSaved').textContent = '✓ Saved to your account ' + new Date(b.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }).catch(() => {});
+    $('#lgOther').onclick = async () => {
+      if (window.DEMO) return toast('Not in the demo. Use "Reset demo" at the bottom instead.', true);
+      let b = {}; try { b = await fetch('/api/public/backup-status').then((r) => r.json()); } catch {}
+      $('#soMsg').innerHTML = `<b>${esc(b.restaurant || 'This restaurant')}</b> is kept safe. It comes back when you sign in${b.email ? ` with <b>${esc(b.email)}</b>` : ''} again.`;
+      $('#soErr').textContent = ''; card(true);
+    };
     $('#soBack').onclick = () => card(false);
     $('#soGo').onclick = async () => {
-      $('#soErr').textContent = ''; const btn = $('#soGo'); btn.disabled = true;
+      $('#soErr').textContent = ''; const btn = $('#soGo'); btn.disabled = true; btn.textContent = 'Saving…';
       try {
-        const r = await fetch('/api/public/start-fresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('#soUser').value, password: $('#soPw').value, confirm: $('#soOk').value }) });
-        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Could not start over');
-        btn.textContent = 'Starting again…'; localStorage.removeItem('pos_token');
-        for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 1000)); // wait for the fresh copy to answer, then open setup
-          try { const b = await fetch('/api/public/setup', { cache: 'no-store' }).then((x) => x.json()); if (b && b.needs_setup === true) { location.reload(); return; } } catch { /* still restarting */ } }
+        const r = await fetch('/api/public/sign-out', { method: 'POST' });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Could not sign out');
+        localStorage.removeItem('pos_token');
+        for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 1000)); // wait until the sign-in screen is ready
+          try { const x = await fetch('/api/public/setup', { cache: 'no-store' }).then((y) => y.json()); if (x && x.needs_setup === true) { location.reload(); return; } } catch { /* restarting */ } }
         location.reload();
-      } catch (e) { $('#soErr').textContent = e.message; btn.disabled = false; }
+      } catch (e) { $('#soErr').textContent = e.message; btn.disabled = false; btn.textContent = 'Continue'; }
     };
   }
   // owner forgot the password: Zynverix account sign-in, or a code for the account's mobile number
@@ -299,7 +307,7 @@ const wizard = (() => {
   let conn = null, lic = null, pollT = null;
   const check = () => {
     for (const n of need[step] || []) if (!val(n)) { f.elements[n].focus(); throw new Error('Please fill in the fields marked *'); }
-    if (step === 0 && !conn) throw new Error('Continue with Google (or your email) first');
+    if (step === 0 && !conn) throw new Error('Sign in first');
     if (step === 1 && !lic) throw new Error('Enter your license key, or start the free trial');
     if (step === 4 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
     if (step === 4 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
@@ -331,7 +339,15 @@ const wizard = (() => {
       ${p.instructions ? `<div class="small" style="white-space:pre-line">${esc(p.instructions)}</div>` : ''}
       ${p.whatsapp ? `<div class="small">Send the payment screenshot on WhatsApp to <b>${esc(p.whatsapp)}</b> with your email <b>${esc(d.email)}</b>. We send your key, and it also shows in your account.</div>` : ''}`;
     $('#wzTrial').classList.toggle('hidden', !d.trial_available);
-    $('#wzConnect').classList.add('hidden'); setTimeout(() => go(1), 700);
+    $('#wzConnect').classList.add('hidden'); $('#wzEmailBox').classList.add('hidden'); $('#wzEmailShow').classList.add('hidden');
+    // this account already has a restaurant (on this PC or online)? open it straight away
+    api('POST', '/api/public/open-mine').then(async (o) => {
+      if (!o || !o.found) return setTimeout(() => go(1), 600);
+      connState(`<span class="spin"></span> Opening <b>${esc(o.restaurant)}</b>…`);
+      for (let i = 0; i < 90; i++) { await new Promise((ok) => setTimeout(ok, 1000));
+        try { const x = await fetch('/api/public/setup', { cache: 'no-store' }).then((y) => y.json()); if (x && x.needs_setup === false) { localStorage.removeItem('pos_token'); location.reload(); return; } } catch { /* restarting */ } }
+      location.reload();
+    }).catch((e) => { $('#setupErr').textContent = e.message; setTimeout(() => go(1), 600); });
   };
   const licDone = (k) => {
     lic = k; f.elements.license_key.value = k.license_key;
@@ -360,6 +376,15 @@ const wizard = (() => {
       }, 2500);
     } catch (err) { if (tab) tab.close(); $('#setupErr').textContent = err.message; }
   };
+  $('#wzEmailShow').onclick = () => { $('#wzEmailBox').classList.remove('hidden'); $('#wzEmailShow').classList.add('hidden'); $('#wzEmail').focus(); };
+  $('#wzEmailGo').onclick = async () => {
+    $('#setupErr').textContent = ''; const btn = $('#wzEmailGo'); btn.disabled = true;
+    try { finishConnect(await api('POST', '/api/public/connect/password', { email: $('#wzEmail').value.trim(), password: $('#wzPass').value })); }
+    catch (e) { $('#setupErr').textContent = e.message; } finally { btn.disabled = false; }
+  };
+  ['#wzEmail', '#wzPass'].forEach((s) => $(s).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('#wzEmailGo').click(); } }));
+  $('#wzCreate').onclick = () => $('#wzConnect').click(); // the sign-in page in the browser also creates email accounts
+  $('#wzForgotAcct').onclick = async () => { const p = await api('GET', '/api/public/portal').catch(() => ({ url: 'https://pos.zynverix.com' })); window.open(p.url.replace(/\/$/, '') + '/forgot.html', '_blank'); };
   $('#wzNext').onclick = () => { try { check(); go(step + 1); } catch (e) { $('#setupErr').textContent = e.message; } };
   $('#wzBack').onclick = () => go(step - 1);
   dots.forEach((d, i) => (d.onclick = () => { if (i < step) go(i); }));

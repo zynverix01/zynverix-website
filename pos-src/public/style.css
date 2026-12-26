@@ -436,3 +436,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 #soCard{display:flex;flex-direction:column;gap:12px}#soCard.hidden{display:none}
 #soCard .btn.danger{background:#b42318;color:#fff;border-color:#b42318}
 #lgOther{opacity:.75}
+.wz-saved{background:#eef9f3;border:1.5px solid #9fe0bf;border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.wz-saved.hidden{display:none}
+.wz-saved-row{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#fff;border-radius:10px;padding:10px 12px}
+.si-box{display:flex;flex-direction:column;gap:12px;max-width:380px;margin:0 auto;width:100%}
+.si-logo{width:56px;height:56px;margin:0 auto}
+.si-links{display:flex;justify-content:space-between}

@@ -441,6 +441,12 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 #soCard{display:flex;flex-direction:column;gap:12px}#soCard.hidden{display:none}
 #soCard .btn.danger{background:#b42318;color:#fff;border-color:#b42318}
 #lgOther{opacity:.75}
+.wz-saved{background:#eef9f3;border:1.5px solid #9fe0bf;border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.wz-saved.hidden{display:none}
+.wz-saved-row{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#fff;border-radius:10px;padding:10px 12px}
+.si-box{display:flex;flex-direction:column;gap:12px;max-width:380px;margin:0 auto;width:100%}
+.si-logo{width:56px;height:56px;margin:0 auto}
+.si-links{display:flex;justify-content:space-between}
 
 .demo-bar{position:fixed;right:12px;bottom:12px;z-index:30;background:#fff8d6;border:1px solid #f1dc78;color:#5a4500;
 padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 24px)}
@@ -455,10 +461,20 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
     <ol class="wz-steps"><li class="on">Sign in</li><li>License</li><li>Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li></ol>
     <div class="wz-body">
       <div class="wz-pane" data-step="0">
-        <h3>Welcome to Zynverix POS</h3>
-        <p class="muted" style="margin:0">Continue with Google, the easiest way: no extra password to remember. Your license keys are kept on your online account.</p>
-        <button type="button" class="btn gbtn" id="wzConnect"><svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google or email</button>
-        <div id="wzConnState" class="wz-conn hidden"></div>
+        <div class="si-box">
+          <img src="zynverix.svg" alt="" class="si-logo">
+          <h3 class="center" style="margin:0">Sign in to Zynverix POS</h3>
+          <p class="muted small center" style="margin:0">Your restaurant is saved to your account, so nothing is ever lost.</p>
+          <button type="button" class="btn gbtn block" id="wzConnect"><svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Sign in with Google</button>
+          <div id="wzEmailBox" class="fp-col hidden">
+            <input id="wzEmail" type="email" placeholder="Email" autocomplete="username">
+            <input id="wzPass" type="password" placeholder="Password" autocomplete="current-password">
+            <button type="button" class="btn primary block" id="wzEmailGo">Sign in</button>
+            <div class="si-links"><button type="button" class="linkbtn small" id="wzForgotAcct">Forgot password?</button><button type="button" class="linkbtn small" id="wzCreate">Create an account</button></div>
+          </div>
+          <button type="button" class="linkbtn small center" id="wzEmailShow">Sign in with email instead</button>
+          <div id="wzConnState" class="wz-conn hidden"></div>
+        </div>
       </div>
       <div class="wz-pane hidden" data-step="1">
         <h3>Enter your product license key</h3>
@@ -526,19 +542,15 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
     <div id="lgErr" class="err"></div>
     <button type="button" class="linkbtn small center" id="lgManual">Sign in with username instead</button>
     <button type="button" class="linkbtn small center" id="lgForgot">Owner forgot the password?</button>
-    <button type="button" class="linkbtn small center muted" id="lgOther">Sign in with another account</button>
+    <button type="button" class="linkbtn small center" id="lgOther">Sign in with another account</button>
+    <div class="muted small center" id="lgSaved"></div>
     <div class="muted small" id="lgHint">Demo logins (password <b>1234</b>): <b>cashier</b> · <b>waiter</b> · <b>bilal</b> · <b>delivery</b> · <b>store</b> · admin: <b>admin / admin123</b><br>Admin PIN for approvals: <b>9999</b></div>
   </form>
   <div id="soCard" class="login-card hidden">
-    <button type="button" class="lg-back" id="soBack">← Back to sign in</button>
-    <div class="lg-q">Use this PC for another account</div>
-    <p class="small" style="margin:0">This starts Zynverix POS again from the beginning, for a different online account or restaurant. Orders, menu, staff and settings on this PC are cleared.</p>
-    <p class="small muted" style="margin:0">A full copy of the current restaurant is kept on this PC first (in the data folder, "old-restaurants"), so nothing is lost for good.</p>
-    <label>Current owner username<input id="soUser" autocomplete="off"></label>
-    <label>Current owner password<input id="soPw" type="password" autocomplete="off"></label>
-    <label><span>Type <b>ERASE</b> to confirm</span><input id="soOk" autocomplete="off" style="text-transform:uppercase"></label>
-    <button type="button" class="btn danger block" id="soGo">Clear this PC and start setup again</button>
-    <div class="muted small center">Forgot the owner password? Use "Owner forgot the password?" first.</div>
+    <button type="button" class="lg-back" id="soBack">← Back</button>
+    <div class="lg-q">Sign in with another account</div>
+    <p class="small" style="margin:0" id="soMsg"></p>
+    <button type="button" class="btn primary block" id="soGo">Continue</button>
     <div id="soErr" class="err"></div>
   </div>
   <div id="fpCard" class="login-card hidden">
@@ -4968,21 +4980,29 @@ const loginUI = (() => {
   };
   $('#lgBack').onclick = () => show();
   $('#lgManual').onclick = () => pass(null);
-  // sign in with another account: the owner clears this PC (a copy is kept) and setup starts again
+  // sign in with another account: this restaurant is saved (on this PC and online) and the sign-in screen opens
   {
     const card = (on) => { $('#loginForm').classList.toggle('hidden', on); $('#soCard').classList.toggle('hidden', !on); };
-    $('#lgOther').onclick = () => { if (window.DEMO) return toast('Not in the demo. Use "Reset demo" at the bottom instead.', true); $('#soErr').textContent = ''; card(true); $('#soUser').focus(); };
+    fetch('/api/public/backup-status').then((r) => r.json()).then((b) => {
+      if (b && b.ok && b.at) $('#lgSaved').textContent = '✓ Saved to your account ' + new Date(b.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }).catch(() => {});
+    $('#lgOther').onclick = async () => {
+      if (window.DEMO) return toast('Not in the demo. Use "Reset demo" at the bottom instead.', true);
+      let b = {}; try { b = await fetch('/api/public/backup-status').then((r) => r.json()); } catch {}
+      $('#soMsg').innerHTML = `<b>${esc(b.restaurant || 'This restaurant')}</b> is kept safe. It comes back when you sign in${b.email ? ` with <b>${esc(b.email)}</b>` : ''} again.`;
+      $('#soErr').textContent = ''; card(true);
+    };
     $('#soBack').onclick = () => card(false);
     $('#soGo').onclick = async () => {
-      $('#soErr').textContent = ''; const btn = $('#soGo'); btn.disabled = true;
+      $('#soErr').textContent = ''; const btn = $('#soGo'); btn.disabled = true; btn.textContent = 'Saving…';
       try {
-        const r = await fetch('/api/public/start-fresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('#soUser').value, password: $('#soPw').value, confirm: $('#soOk').value }) });
-        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Could not start over');
-        btn.textContent = 'Starting again…'; localStorage.removeItem('pos_token');
-        for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 1000)); // wait for the fresh copy to answer, then open setup
-          try { const b = await fetch('/api/public/setup', { cache: 'no-store' }).then((x) => x.json()); if (b && b.needs_setup === true) { location.reload(); return; } } catch { /* still restarting */ } }
+        const r = await fetch('/api/public/sign-out', { method: 'POST' });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Could not sign out');
+        localStorage.removeItem('pos_token');
+        for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 1000)); // wait until the sign-in screen is ready
+          try { const x = await fetch('/api/public/setup', { cache: 'no-store' }).then((y) => y.json()); if (x && x.needs_setup === true) { location.reload(); return; } } catch { /* restarting */ } }
         location.reload();
-      } catch (e) { $('#soErr').textContent = e.message; btn.disabled = false; }
+      } catch (e) { $('#soErr').textContent = e.message; btn.disabled = false; btn.textContent = 'Continue'; }
     };
   }
   // owner forgot the password: Zynverix account sign-in, or a code for the account's mobile number
@@ -5159,7 +5179,7 @@ const wizard = (() => {
   let conn = null, lic = null, pollT = null;
   const check = () => {
     for (const n of need[step] || []) if (!val(n)) { f.elements[n].focus(); throw new Error('Please fill in the fields marked *'); }
-    if (step === 0 && !conn) throw new Error('Continue with Google (or your email) first');
+    if (step === 0 && !conn) throw new Error('Sign in first');
     if (step === 1 && !lic) throw new Error('Enter your license key, or start the free trial');
     if (step === 4 && val('password').length < 6) throw new Error('The password needs at least 6 characters');
     if (step === 4 && val('pin') && !/^\d{4,6}$/.test(val('pin'))) throw new Error('The PIN must be 4 to 6 digits');
@@ -5191,7 +5211,15 @@ const wizard = (() => {
       ${p.instructions ? `<div class="small" style="white-space:pre-line">${esc(p.instructions)}</div>` : ''}
       ${p.whatsapp ? `<div class="small">Send the payment screenshot on WhatsApp to <b>${esc(p.whatsapp)}</b> with your email <b>${esc(d.email)}</b>. We send your key, and it also shows in your account.</div>` : ''}`;
     $('#wzTrial').classList.toggle('hidden', !d.trial_available);
-    $('#wzConnect').classList.add('hidden'); setTimeout(() => go(1), 700);
+    $('#wzConnect').classList.add('hidden'); $('#wzEmailBox').classList.add('hidden'); $('#wzEmailShow').classList.add('hidden');
+    // this account already has a restaurant (on this PC or online)? open it straight away
+    api('POST', '/api/public/open-mine').then(async (o) => {
+      if (!o || !o.found) return setTimeout(() => go(1), 600);
+      connState(`<span class="spin"></span> Opening <b>${esc(o.restaurant)}</b>…`);
+      for (let i = 0; i < 90; i++) { await new Promise((ok) => setTimeout(ok, 1000));
+        try { const x = await fetch('/api/public/setup', { cache: 'no-store' }).then((y) => y.json()); if (x && x.needs_setup === false) { localStorage.removeItem('pos_token'); location.reload(); return; } } catch { /* restarting */ } }
+      location.reload();
+    }).catch((e) => { $('#setupErr').textContent = e.message; setTimeout(() => go(1), 600); });
   };
   const licDone = (k) => {
     lic = k; f.elements.license_key.value = k.license_key;
@@ -5220,6 +5248,15 @@ const wizard = (() => {
       }, 2500);
     } catch (err) { if (tab) tab.close(); $('#setupErr').textContent = err.message; }
   };
+  $('#wzEmailShow').onclick = () => { $('#wzEmailBox').classList.remove('hidden'); $('#wzEmailShow').classList.add('hidden'); $('#wzEmail').focus(); };
+  $('#wzEmailGo').onclick = async () => {
+    $('#setupErr').textContent = ''; const btn = $('#wzEmailGo'); btn.disabled = true;
+    try { finishConnect(await api('POST', '/api/public/connect/password', { email: $('#wzEmail').value.trim(), password: $('#wzPass').value })); }
+    catch (e) { $('#setupErr').textContent = e.message; } finally { btn.disabled = false; }
+  };
+  ['#wzEmail', '#wzPass'].forEach((s) => $(s).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('#wzEmailGo').click(); } }));
+  $('#wzCreate').onclick = () => $('#wzConnect').click(); // the sign-in page in the browser also creates email accounts
+  $('#wzForgotAcct').onclick = async () => { const p = await api('GET', '/api/public/portal').catch(() => ({ url: 'https://pos.zynverix.com' })); window.open(p.url.replace(/\/$/, '') + '/forgot.html', '_blank'); };
   $('#wzNext').onclick = () => { try { check(); go(step + 1); } catch (e) { $('#setupErr').textContent = e.message; } };
   $('#wzBack').onclick = () => go(step - 1);
   dots.forEach((d, i) => (d.onclick = () => { if (i < step) go(i); }));

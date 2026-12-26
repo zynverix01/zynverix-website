@@ -17,10 +17,20 @@
     <ol class="wz-steps"><li class="on">Sign in</li><li>License</li><li>Restaurant</li><li>Logo &amp; colours</li><li>Owner login</li></ol>
     <div class="wz-body">
       <div class="wz-pane" data-step="0">
-        <h3>Welcome to Zynverix POS</h3>
-        <p class="muted" style="margin:0">Continue with Google, the easiest way: no extra password to remember. Your license keys are kept on your online account.</p>
-        <button type="button" class="btn gbtn" id="wzConnect"><svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continue with Google or email</button>
-        <div id="wzConnState" class="wz-conn hidden"></div>
+        <div class="si-box">
+          <img src="zynverix.svg" alt="" class="si-logo">
+          <h3 class="center" style="margin:0">Sign in to Zynverix POS</h3>
+          <p class="muted small center" style="margin:0">Your restaurant is saved to your account, so nothing is ever lost.</p>
+          <button type="button" class="btn gbtn block" id="wzConnect"><svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Sign in with Google</button>
+          <div id="wzEmailBox" class="fp-col hidden">
+            <input id="wzEmail" type="email" placeholder="Email" autocomplete="username">
+            <input id="wzPass" type="password" placeholder="Password" autocomplete="current-password">
+            <button type="button" class="btn primary block" id="wzEmailGo">Sign in</button>
+            <div class="si-links"><button type="button" class="linkbtn small" id="wzForgotAcct">Forgot password?</button><button type="button" class="linkbtn small" id="wzCreate">Create an account</button></div>
+          </div>
+          <button type="button" class="linkbtn small center" id="wzEmailShow">Sign in with email instead</button>
+          <div id="wzConnState" class="wz-conn hidden"></div>
+        </div>
       </div>
       <div class="wz-pane hidden" data-step="1">
         <h3>Enter your product license key</h3>
@@ -88,19 +98,15 @@
     <div id="lgErr" class="err"></div>
     <button type="button" class="linkbtn small center" id="lgManual">Sign in with username instead</button>
     <button type="button" class="linkbtn small center" id="lgForgot">Owner forgot the password?</button>
-    <button type="button" class="linkbtn small center muted" id="lgOther">Sign in with another account</button>
+    <button type="button" class="linkbtn small center" id="lgOther">Sign in with another account</button>
+    <div class="muted small center" id="lgSaved"></div>
     <div class="muted small" id="lgHint"></div>
   </form>
   <div id="soCard" class="login-card hidden">
-    <button type="button" class="lg-back" id="soBack">← Back to sign in</button>
-    <div class="lg-q">Use this PC for another account</div>
-    <p class="small" style="margin:0">This starts Zynverix POS again from the beginning, for a different online account or restaurant. Orders, menu, staff and settings on this PC are cleared.</p>
-    <p class="small muted" style="margin:0">A full copy of the current restaurant is kept on this PC first (in the data folder, "old-restaurants"), so nothing is lost for good.</p>
-    <label>Current owner username<input id="soUser" autocomplete="off"></label>
-    <label>Current owner password<input id="soPw" type="password" autocomplete="off"></label>
-    <label><span>Type <b>ERASE</b> to confirm</span><input id="soOk" autocomplete="off" style="text-transform:uppercase"></label>
-    <button type="button" class="btn danger block" id="soGo">Clear this PC and start setup again</button>
-    <div class="muted small center">Forgot the owner password? Use "Owner forgot the password?" first.</div>
+    <button type="button" class="lg-back" id="soBack">← Back</button>
+    <div class="lg-q">Sign in with another account</div>
+    <p class="small" style="margin:0" id="soMsg"></p>
+    <button type="button" class="btn primary block" id="soGo">Continue</button>
     <div id="soErr" class="err"></div>
   </div>
   <div id="fpCard" class="login-card hidden">

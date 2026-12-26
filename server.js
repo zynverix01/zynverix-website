@@ -485,6 +485,7 @@ app.delete('/api/admin/customers/:id', wrap((req) => { const a = asAdmin(req);
     Q('DELETE FROM signup_codes WHERE email=?').run(c.email); Q('DELETE FROM customers WHERE id=?').run(c.id);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
+  try { fs.rmSync(path.join(DATA, 'backups', String(Number(c.id))), { recursive: true, force: true }); } catch {}
   log(a.email, 'customer_deleted', null, { email: c.email, restaurant: c.restaurant }); return { ok: true };
 }));
 app.get('/api/admin/resets', wrap((req) => { asAdmin(req); // backup: codes stay visible here in case an email does not arrive
@@ -500,12 +501,53 @@ const linkRow = (token, deviceId) => { const l = token && Q('SELECT * FROM devic
 app.get('/api/connect/poll', limit(120), wrap((req) => {
   const r = connectRow(req.query.code);
   if (r.status !== 'approved') return { status: r.status };
-  const c = Q('SELECT * FROM customers WHERE id=?').get(r.customer_id), token = 'AL-' + crypto.randomBytes(24).toString('hex');
-  Q('INSERT INTO device_links(token, customer_id, device_id, device) VALUES (?,?,?,?)').run(token, c.id, r.device_id, r.device);
   Q(`UPDATE connect_codes SET status='used' WHERE code=?`).run(r.code);
-  return { status: 'approved', account_token: token, name: c.name, email: c.email, phone: c.phone || '', restaurant: c.restaurant || '',
-    trial_available: !Q(`SELECT 1 FROM licenses WHERE customer_id=? AND kind='trial'`).get(c.id), pay: payInfo() };
+  return linkResult(Q('SELECT * FROM customers WHERE id=?').get(r.customer_id), r.device_id, r.device);
 }));
+// link a PC to an account and tell the POS who signed in (and whether a backup of their restaurant is kept online)
+function linkResult(c, deviceId, device) {
+  const token = 'AL-' + crypto.randomBytes(24).toString('hex');
+  Q('INSERT INTO device_links(token, customer_id, device_id, device) VALUES (?,?,?,?)').run(token, c.id, deviceId, device || 'Restaurant PC');
+  return { status: 'approved', account_token: token, name: c.name, email: c.email, phone: c.phone || '', restaurant: c.restaurant || '',
+    trial_available: !Q(`SELECT 1 FROM licenses WHERE customer_id=? AND kind='trial'`).get(c.id), pay: payInfo(), backup: backupInfo(c.id) };
+}
+// "Sign in with email instead" right on the POS (no browser needed)
+app.post('/api/connect/password', limit(10), wrap((req) => {
+  const c = Q('SELECT * FROM customers WHERE email=?').get(str(req.body?.email).toLowerCase());
+  if (!c || !check(String(req.body?.password || ''), c.password_hash)) throw new E('Wrong email or password', 401);
+  if (!str(req.body?.device_id)) throw new E('Update Zynverix POS to sign in');
+  log(c.email, 'pos_signin', str(req.body.device).slice(0, 80));
+  return linkResult(c, str(req.body.device_id).slice(0, 80), str(req.body?.device).slice(0, 80));
+}));
+// ---- online backup: every restaurant's data is also kept here, so nothing is lost and it follows the account ----
+const BACKUPS = path.join(DATA, 'backups'), KEEP = 10;
+const backupDir = (cid) => path.join(BACKUPS, String(Number(cid)));
+const backupFiles = (cid) => { try { return fs.readdirSync(backupDir(cid)).filter((f) => /^\d{8}-\d{6}\.db\.gz$/.test(f)).sort().reverse(); } catch { return []; } };
+function backupInfo(cid) {
+  const f = backupFiles(cid)[0]; if (!f) return null;
+  let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(backupDir(cid), 'latest.json'), 'utf8')); } catch {}
+  return { saved_at: meta.saved_at || fs.statSync(path.join(backupDir(cid), f)).mtime.toISOString(), restaurant: meta.restaurant || '', size: fs.statSync(path.join(backupDir(cid), f)).size };
+}
+const backupLink = (req) => linkRow(req.get('x-account-token'), req.get('x-device-id'));
+app.post('/api/backup/upload', limit(30), express.raw({ type: 'application/octet-stream', limit: '80mb' }), wrap((req) => {
+  const lk = backupLink(req), body = req.body;
+  if (!Buffer.isBuffer(body) || body.length < 100 || body[0] !== 0x1f || body[1] !== 0x8b) throw new E('Not a backup file');
+  const dir = backupDir(lk.customer_id); fs.mkdirSync(dir, { recursive: true });
+  const name = new Date().toISOString().replace(/\D/g, '').slice(0, 8) + '-' + new Date().toISOString().replace(/\D/g, '').slice(8, 14) + '.db.gz';
+  fs.writeFileSync(path.join(dir, name + '.part'), body); fs.renameSync(path.join(dir, name + '.part'), path.join(dir, name));
+  const restaurant = decodeURIComponent(str(req.get('x-restaurant'))).slice(0, 80);
+  fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify({ saved_at: new Date().toISOString(), restaurant, device: lk.device, device_id: lk.device_id }));
+  for (const old of backupFiles(lk.customer_id).slice(KEEP)) { try { fs.unlinkSync(path.join(dir, old)); } catch {} }
+  if (restaurant) Q(`UPDATE customers SET restaurant=? WHERE id=? AND (restaurant IS NULL OR restaurant='')`).run(restaurant, lk.customer_id);
+  return { ok: true, saved_at: new Date().toISOString() };
+}));
+app.get('/api/backup/info', limit(60), wrap((req) => ({ backup: backupInfo(backupLink(req).customer_id) })));
+app.get('/api/backup/latest', limit(10), (req, res) => {
+  try { const lk = backupLink(req), f = backupFiles(lk.customer_id)[0];
+    if (!f) return res.status(404).json({ error: 'No online backup yet' });
+    res.type('application/octet-stream'); res.sendFile(path.join(backupDir(lk.customer_id), f));
+  } catch (e) { res.status(e.status || 500).json({ error: e.status ? e.message : 'Server error' }); }
+});
 // the free 14-day trial, once per account, for the PC that signed in
 app.post('/api/connect/trial', limit(10), wrap((req) => {
   const lk = linkRow(req.body?.account_token, req.body?.device_id), c = Q('SELECT * FROM customers WHERE id=?').get(lk.customer_id);
