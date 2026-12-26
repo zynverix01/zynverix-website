@@ -88,8 +88,21 @@
     <div id="lgErr" class="err"></div>
     <button type="button" class="linkbtn small center" id="lgManual">Sign in with username instead</button>
     <button type="button" class="linkbtn small center" id="lgForgot">Owner forgot the password?</button>
+    <button type="button" class="linkbtn small center muted" id="lgOther">Sign in with another account</button>
     <div class="muted small" id="lgHint"></div>
   </form>
+  <div id="soCard" class="login-card hidden">
+    <button type="button" class="lg-back" id="soBack">← Back to sign in</button>
+    <div class="lg-q">Use this PC for another account</div>
+    <p class="small" style="margin:0">This starts Zynverix POS again from the beginning, for a different online account or restaurant. Orders, menu, staff and settings on this PC are cleared.</p>
+    <p class="small muted" style="margin:0">A full copy of the current restaurant is kept on this PC first (in the data folder, "old-restaurants"), so nothing is lost for good.</p>
+    <label>Current owner username<input id="soUser" autocomplete="off"></label>
+    <label>Current owner password<input id="soPw" type="password" autocomplete="off"></label>
+    <label><span>Type <b>ERASE</b> to confirm</span><input id="soOk" autocomplete="off" style="text-transform:uppercase"></label>
+    <button type="button" class="btn danger block" id="soGo">Clear this PC and start setup again</button>
+    <div class="muted small center">Forgot the owner password? Use "Owner forgot the password?" first.</div>
+    <div id="soErr" class="err"></div>
+  </div>
   <div id="fpCard" class="login-card hidden">
     <button type="button" class="lg-back" id="fpBack">← Back to sign in</button>
     <div class="lg-q">Reset the owner password</div>

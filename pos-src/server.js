@@ -208,6 +208,33 @@ setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.so
 // Customer pages: table QR / online menu and order tracking
 app.get(['/order', '/order/'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'order.html')));
 app.get('/track/:token', (req, res) => res.sendFile(path.join(__dirname, 'public', 'track.html')));
+// ---- sign in with another account: keep a copy of this restaurant, then start setup again (owner only) ----
+let restarting = false;
+app.post('/api/public/start-fresh', (req, res) => {
+  try {
+    if (restarting) return res.status(409).json({ error: 'Already starting over' });
+    if (String(req.body?.confirm || '').trim().toUpperCase() !== 'ERASE') return res.status(400).json({ error: 'Type ERASE to confirm' });
+    let login;
+    try { login = api.handle('POST', '/api/login', null, { username: req.body?.username, password: req.body?.password }); }
+    catch { return res.status(401).json({ error: 'Wrong owner username or password. Forgot it? Use "Owner forgot the password?" first.' }); }
+    try { api.handle('POST', '/api/logout', null, {}, login.token); } catch {}
+    if (login.user.role !== 'admin') return res.status(403).json({ error: 'Only the owner (admin) can do this' });
+    const OLD = path.join(DATA_DIR, 'old-restaurants'); fs.mkdirSync(OLD, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+    const copy = path.join(OLD, `restaurant-${stamp}.db`);
+    db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`); // a full copy of everything, kept on this PC
+    restarting = true;
+    res.json({ ok: true, saved_copy: copy });
+    setTimeout(() => { // close the data, move it aside, and start a fresh copy of the POS on the same port
+      try { db.close(); } catch {}
+      for (const f of ['pos.db', 'pos.db-wal', 'pos.db-shm']) { try { fs.renameSync(path.join(DATA_DIR, f), path.join(OLD, `${f}.${stamp}`)); } catch {} }
+      server.close();
+      const child = require('child_process').spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], { cwd: process.cwd(), env: process.env, detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+      setTimeout(() => process.exit(0), 300);
+    }, 400);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.all('/api/*', (req, res) => {
   const h = req.headers.authorization || '';
   try {
@@ -219,4 +246,8 @@ app.all('/api/*', (req, res) => {
   }
 });
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
-app.listen(PORT, () => console.log(`Zynverix POS running on http://localhost:${PORT}`));
+const server = app.listen(PORT, () => console.log(`Zynverix POS running on http://localhost:${PORT}`));
+server.on('error', (e) => { // the old copy may still be closing: try again for a few seconds
+  if (e.code === 'EADDRINUSE' && (server.tries = (server.tries || 0) + 1) < 20) return setTimeout(() => server.listen(PORT), 500);
+  throw e;
+});

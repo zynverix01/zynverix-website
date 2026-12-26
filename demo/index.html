@@ -438,6 +438,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 .seg.tk-mode button{border:0;background:none;padding:9px 6px;border-radius:8px;font:inherit;font-weight:700;color:var(--muted);cursor:pointer}
 .seg.tk-mode button.on{background:#fff;color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .seg.tk-mode.hidden{display:none}
+#soCard{display:flex;flex-direction:column;gap:12px}#soCard.hidden{display:none}
+#soCard .btn.danger{background:#b42318;color:#fff;border-color:#b42318}
+#lgOther{opacity:.75}
 
 .demo-bar{position:fixed;right:12px;bottom:12px;z-index:30;background:#fff8d6;border:1px solid #f1dc78;color:#5a4500;
 padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 24px)}
@@ -523,8 +526,21 @@ padding:6px 10px;border-radius:9px;font-size:12px;display:flex;gap:8px;align-ite
     <div id="lgErr" class="err"></div>
     <button type="button" class="linkbtn small center" id="lgManual">Sign in with username instead</button>
     <button type="button" class="linkbtn small center" id="lgForgot">Owner forgot the password?</button>
+    <button type="button" class="linkbtn small center muted" id="lgOther">Sign in with another account</button>
     <div class="muted small" id="lgHint">Demo logins (password <b>1234</b>): <b>cashier</b> · <b>waiter</b> · <b>bilal</b> · <b>delivery</b> · <b>store</b> · admin: <b>admin / admin123</b><br>Admin PIN for approvals: <b>9999</b></div>
   </form>
+  <div id="soCard" class="login-card hidden">
+    <button type="button" class="lg-back" id="soBack">← Back to sign in</button>
+    <div class="lg-q">Use this PC for another account</div>
+    <p class="small" style="margin:0">This starts Zynverix POS again from the beginning, for a different online account or restaurant. Orders, menu, staff and settings on this PC are cleared.</p>
+    <p class="small muted" style="margin:0">A full copy of the current restaurant is kept on this PC first (in the data folder, "old-restaurants"), so nothing is lost for good.</p>
+    <label>Current owner username<input id="soUser" autocomplete="off"></label>
+    <label>Current owner password<input id="soPw" type="password" autocomplete="off"></label>
+    <label><span>Type <b>ERASE</b> to confirm</span><input id="soOk" autocomplete="off" style="text-transform:uppercase"></label>
+    <button type="button" class="btn danger block" id="soGo">Clear this PC and start setup again</button>
+    <div class="muted small center">Forgot the owner password? Use "Owner forgot the password?" first.</div>
+    <div id="soErr" class="err"></div>
+  </div>
   <div id="fpCard" class="login-card hidden">
     <button type="button" class="lg-back" id="fpBack">← Back to sign in</button>
     <div class="lg-q">Reset the owner password</div>
@@ -4952,6 +4968,23 @@ const loginUI = (() => {
   };
   $('#lgBack').onclick = () => show();
   $('#lgManual').onclick = () => pass(null);
+  // sign in with another account: the owner clears this PC (a copy is kept) and setup starts again
+  {
+    const card = (on) => { $('#loginForm').classList.toggle('hidden', on); $('#soCard').classList.toggle('hidden', !on); };
+    $('#lgOther').onclick = () => { if (window.DEMO) return toast('Not in the demo. Use "Reset demo" at the bottom instead.', true); $('#soErr').textContent = ''; card(true); $('#soUser').focus(); };
+    $('#soBack').onclick = () => card(false);
+    $('#soGo').onclick = async () => {
+      $('#soErr').textContent = ''; const btn = $('#soGo'); btn.disabled = true;
+      try {
+        const r = await fetch('/api/public/start-fresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('#soUser').value, password: $('#soPw').value, confirm: $('#soOk').value }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Could not start over');
+        btn.textContent = 'Starting again…'; localStorage.removeItem('pos_token');
+        for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 1000)); // wait for the fresh copy to answer, then open setup
+          try { const b = await fetch('/api/public/setup', { cache: 'no-store' }).then((x) => x.json()); if (b && b.needs_setup === true) { location.reload(); return; } } catch { /* still restarting */ } }
+        location.reload();
+      } catch (e) { $('#soErr').textContent = e.message; btn.disabled = false; }
+    };
+  }
   // owner forgot the password: Zynverix account sign-in, or a code for the account's mobile number
   {
     let c = null, pollT = null;

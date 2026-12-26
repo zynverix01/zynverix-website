@@ -433,3 +433,6 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9fb2ee;border-color:v
 .seg.tk-mode button{border:0;background:none;padding:9px 6px;border-radius:8px;font:inherit;font-weight:700;color:var(--muted);cursor:pointer}
 .seg.tk-mode button.on{background:#fff;color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .seg.tk-mode.hidden{display:none}
+#soCard{display:flex;flex-direction:column;gap:12px}#soCard.hidden{display:none}
+#soCard .btn.danger{background:#b42318;color:#fff;border-color:#b42318}
+#lgOther{opacity:.75}

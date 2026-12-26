@@ -108,6 +108,23 @@ const loginUI = (() => {
   };
   $('#lgBack').onclick = () => show();
   $('#lgManual').onclick = () => pass(null);
+  // sign in with another account: the owner clears this PC (a copy is kept) and setup starts again
+  {
+    const card = (on) => { $('#loginForm').classList.toggle('hidden', on); $('#soCard').classList.toggle('hidden', !on); };
+    $('#lgOther').onclick = () => { if (window.DEMO) return toast('Not in the demo. Use "Reset demo" at the bottom instead.', true); $('#soErr').textContent = ''; card(true); $('#soUser').focus(); };
+    $('#soBack').onclick = () => card(false);
+    $('#soGo').onclick = async () => {
+      $('#soErr').textContent = ''; const btn = $('#soGo'); btn.disabled = true;
+      try {
+        const r = await fetch('/api/public/start-fresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('#soUser').value, password: $('#soPw').value, confirm: $('#soOk').value }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Could not start over');
+        btn.textContent = 'Starting again…'; localStorage.removeItem('pos_token');
+        for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 1000)); // wait for the fresh copy to answer, then open setup
+          try { const b = await fetch('/api/public/setup', { cache: 'no-store' }).then((x) => x.json()); if (b && b.needs_setup === true) { location.reload(); return; } } catch { /* still restarting */ } }
+        location.reload();
+      } catch (e) { $('#soErr').textContent = e.message; btn.disabled = false; }
+    };
+  }
   // owner forgot the password: Zynverix account sign-in, or a code for the account's mobile number
   {
     let c = null, pollT = null;
