@@ -17,9 +17,11 @@ body{background:radial-gradient(circle at 25% 15%,#4b2fe0,#17123a);min-height:10
   <div class="row" style="gap:10px"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:18px">Zynverix POS</b><div class="small muted" id="dev">Connect your restaurant PC</div></div></div>
 
   <section id="auth" class="hidden" style="display:flex;flex-direction:column;gap:14px">
-    <h2 style="margin:0">Sign up or sign in</h2>
-    <p class="muted" style="margin:0">Continue with Google, the quickest way. Your license keys are kept on your account.</p>
-    <div id="gbtn"></div>
+    <h2 style="margin:0" id="authH">Continue with Google</h2>
+    <p class="muted" style="margin:0">One tap with your Gmail. No extra password to remember. Your license keys are kept on this online account.</p>
+    <div id="gbtn" style="min-height:44px"></div>
+    <button type="button" class="linkbtn small hidden" id="useEmail" style="background:none;border:0;color:#4b2fe0;font:inherit;font-weight:700;cursor:pointer;padding:0;text-align:left">No Gmail? Use email and a password instead</button>
+    <div id="emailBox" style="display:flex;flex-direction:column;gap:14px">
     <div class="or" id="orline">or with email</div>
     <div class="tabs2"><button type="button" class="on" data-m="signup">Create account</button><button type="button" data-m="login">I have an account</button></div>
     <form id="af" style="display:flex;flex-direction:column;gap:10px">
@@ -31,6 +33,7 @@ body{background:radial-gradient(circle at 25% 15%,#4b2fe0,#17123a);min-height:10
       <button class="btn primary" id="abtn">Create account</button>
       <a class="small hidden" id="fgt" href="/forgot.html">Forgot password?</a>
     </form>
+    </div>
   </section>
 
   <section id="verify" class="hidden" style="display:flex;flex-direction:column;gap:12px">
@@ -78,6 +81,7 @@ $('#af').onsubmit = async (e) => { e.preventDefault(); $('#err').textContent = '
 let pending = '';
 $('#vgo').onclick = async () => { $('#err').textContent = '';
   try { const r = await api('/api/account/signup/verify', 'POST', { email: pending, code: $('#votp').value }); ls.set('zyn_session', r.token); await afterLogin(); } catch (err) { fail(err); } };
+$('#useEmail').onclick = () => { $('#emailBox').style.display = 'flex'; $('#useEmail').classList.add('hidden'); $('#af').elements.name.focus(); };
 $('#vback').onclick = (e) => { e.preventDefault(); show('auth'); };
 $('#out').onclick = (e) => { e.preventDefault(); ls.set('zyn_session', null); show('auth'); };
 
@@ -103,7 +107,8 @@ window.onGoogle = async (resp) => { $('#err').textContent = '';
       google.accounts.id.initialize({ client_id: site.google_client_id, callback: window.onGoogle });
       google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', width: 320 }); };
     init();
-  } else { $('#gbtn').classList.add('hidden'); $('#orline').classList.add('hidden'); }
+    $('#emailBox').style.display = 'none'; $('#useEmail').classList.remove('hidden'); // Google first; email only if they ask
+  } else { $('#gbtn').classList.add('hidden'); $('#orline').classList.add('hidden'); $('#authH').textContent = 'Sign up or sign in'; }
   if (ls.get('zyn_session')) { try { return await afterLogin(); } catch { ls.set('zyn_session', null); } }
   show('auth');
 })();

@@ -54,7 +54,7 @@ V.resets = guard(async () => {
   const wa = (r) => { const d = String(r.phone || '').replace(/\D/g, ''), n = d.startsWith('0') ? '92' + d.slice(1) : d;
     return `https://wa.me/${n}?text=${encodeURIComponent(`Zynverix: your password reset code is ${r.otp}. It works for 30 minutes. Do not share it with anyone.`)}`; };
   $('#main').innerHTML = `<h2>Password reset codes</h2>${''}
-    <div class="card small">When a customer forgets their POS owner password or their Zynverix account password and asks for a code, it is emailed to them automatically. The codes also show here as a backup: if an owner says the email did not arrive, check it is really them, then send the code by WhatsApp. Codes work for 30 minutes.</div>
+    <div class="card small">When a customer forgets their POS owner password or their online account password and asks for a code, it is emailed to them automatically. The codes also show here as a backup: if an owner says the email did not arrive, check it is really them, then send the code by WhatsApp. Codes work for 30 minutes.</div>
     <div class="card scroll"><table><thead><tr><th>Asked</th><th>Restaurant</th><th>Phone</th><th>Code</th><th>For</th><th>Status</th><th></th></tr></thead><tbody>
     ${rows.map((r) => `<tr><td>${esc(r.otp_at.slice(0, 16))}</td><td><b>${esc(r.restaurant || '')}</b><div class="muted small">${esc(r.name || '')} · ${esc(r.email)}</div></td><td>${esc(r.phone)}</td>
       <td><b style="font:800 18px ui-monospace,Consolas,monospace;letter-spacing:.1em">${r.live ? esc(r.otp) : '——'}</b></td><td class="small">${esc(r.what)}${r.device ? `<div class="muted">${esc(r.device)}</div>` : ''}</td>

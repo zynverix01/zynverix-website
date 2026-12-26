@@ -125,7 +125,7 @@ const loginUI = (() => {
     } catch (e) { err(e.message); } };
     $('#fpSms').onclick = async () => { err(); try { await begin(); const d = await call('POST', '/api/public/owner-reset/otp', { c });
       $('#fpCodeMsg').innerHTML = d.sent === false ? `We could not send the email right now. Contact Zynverix and we will give you the code. It works for 30 minutes.`
-        : `We emailed a 6-digit code to <b>${esc(d.email_hint)}</b>, the email of your Zynverix account. Check your inbox (and spam), then type it here. It works for 30 minutes.`;
+        : `We emailed a 6-digit code to <b>${esc(d.email_hint)}</b>, the email of your online account. Check your inbox (and spam), then type it here. It works for 30 minutes.`;
       step('fpCode'); $('#fpOtp').focus(); } catch (e) { err(e.message); } };
     $('#fpOtpGo').onclick = async () => { err(); try { approved(await call('POST', '/api/public/owner-reset/verify', { c, otp: $('#fpOtp').value })); } catch (e) { err(e.message); } };
     $('#fpSave').onclick = async () => { err(); if ($('#fpPw').value !== $('#fpPw2').value) return err('The two passwords are not the same');
@@ -244,7 +244,7 @@ function licenseBanner(force) {
   let msg = '', cls = '';
   if (['expired', 'revoked', 'none'].includes(L.status) || force) { msg = L.status === 'revoked' ? 'This license was cancelled by Zynverix. Contact support.' : 'Your Zynverix subscription has ended. You can still see your data, but new orders are blocked until you renew.'; cls = 'bad'; }
   if (L.status === 'revoked') msg = 'This license key was cancelled or moved to another PC. Enter a new key, or contact Zynverix.';
-  else if (L.status === 'expired' && L.kind === 'monthly') msg = 'Your monthly key has ended. Buy next month\'s key in your Zynverix account and enter it here. Your data is safe; new orders are blocked until then.';
+  else if (L.status === 'expired' && L.kind === 'monthly') msg = 'Your monthly key has ended. Buy next month\'s key from Zynverix and enter it here. Your data is safe; new orders are blocked until then.';
   else if (L.status === 'grace') { msg = `Your monthly key ended on ${L.expires_at.slice(0, 10)}. Enter next month's key before ${L.grace_until.slice(0, 10)} to keep taking orders.`; cls = 'bad'; }
   else if (L.status === 'trial' && L.days_left <= 14) msg = `Free trial · ${L.days_left} day${L.days_left === 1 ? '' : 's'} left. All features are on.`;
   else if (L.status === 'active' && L.kind !== 'lifetime' && L.days_left <= 5) { msg = `Your monthly key ends in ${L.days_left} day${L.days_left === 1 ? '' : 's'} (${L.expires_at.slice(0, 10)}). Buy next month's key now so nothing stops.`; cls = L.days_left <= 2 ? 'bad' : ''; }
@@ -298,8 +298,8 @@ const wizard = (() => {
   // step 1: sign up / sign in on zynverix.com (Google or email); this PC waits and then collects the license
   const connState = (html) => { const el = $('#wzConnState'); el.innerHTML = html; el.classList.remove('hidden'); };
   const pwNote = () => { const n = $('#wzPwNote'); if (!n) return;
-    n.innerHTML = conn ? `🔑 If you ever forget this password, press <b>Owner forgot the password?</b> on the sign-in screen. A reset code is emailed to <b>${esc(conn.email)}</b>.`
-      : '⚠️ Write this password down. This PC is not linked to a Zynverix account yet, so a forgotten password can only be reset online after you sign in or activate a license key here.';
+    n.innerHTML = conn ? `🔑 <b>This is the only password you need on this PC.</b> If you ever forget it, press <b>Owner forgot the password?</b> on the sign-in screen. A reset code is emailed to <b>${esc(conn.email)}</b>.`
+      : '⚠️ Write this password down. This PC is not linked to an online account yet, so a forgotten password can only be reset online after you sign in or activate a license key here.';
     n.className = 'wz-note ' + (conn ? 'ok' : 'warn'); };
   const finishConnect = (d) => {
     conn = d; clearInterval(pollT);
@@ -2019,7 +2019,7 @@ RENDER.settings = guard(async () => {
         <p class="small">Limits: ${['users', 'tables', 'stations', 'locations'].map((k) => `${k} ${L.limits[k] || 'unlimited'}`).join(' · ')}</p>
         ${L.checked_at ? `<p class="muted small">Last checked with Zynverix ${L.checked_at.slice(0, 16).replace('T', ' ')}</p>` : ''}
         <div class="row">${life ? '' : `<a class="btn primary" target="_blank" rel="noopener" href="${acct}">${L.status === 'trial' || !L.kind ? 'Buy a key' : "Buy next month's key"}</a>`}${L.lid ? '<button class="btn" id="licRefresh">Check with Zynverix now</button>' : ''}</div></div>
-      <div class="panel"><h3>Enter a license key</h3><p class="muted small">Buy a key in your Zynverix account (monthly, or one-time for lifetime) and type it here. Each key works on one PC. A monthly key runs for 30 days from the moment you enter it; after that, buy and enter next month's key.</p>
+      <div class="panel"><h3>Enter a license key</h3><p class="muted small">Buy a key from Zynverix (monthly, or one-time for lifetime) and type it here. Each key works on one PC. A monthly key runs for 30 days from the moment you enter it; after that, buy and enter next month's key.</p>
         <input id="licKey" placeholder="ZYN-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false" style="width:100%;font:700 18px ui-monospace,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase">
         <button class="btn primary mt" id="licSave">Activate key</button><p class="muted small">This PC needs internet for a moment to activate a key. After that it works offline.</p></div></div>
       <div class="panel"><h3>What your plan includes</h3><div class="featgrid">${Object.entries(feats).map(([k, l]) => `<div class="${L.features.includes(k) ? 'yes' : 'no'}">${L.features.includes(k) ? '✓' : '—'} ${l}</div>`).join('')}</div></div>`;

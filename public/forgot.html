@@ -14,7 +14,7 @@ body{background:radial-gradient(circle at 25% 15%,#4b2fe0,#17123a);min-height:10
 #gbtn{min-height:44px;display:flex;justify-content:center}
 </style></head>
 <body><div class="box">
-  <div class="row" style="gap:10px"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:18px">Zynverix POS</b><div class="small muted">Forgot your account password</div></div></div>
+  <div class="row" style="gap:10px"><img src="zynverix.svg" alt="" style="width:36px"><div><b style="font-size:18px">Zynverix POS</b><div class="small muted">Forgot your online account password</div></div></div>
   <section id="s1" style="display:flex;flex-direction:column;gap:12px">
     <h2 style="margin:0">Get a code by email</h2>
     <p class="muted" style="margin:0">Type the email you signed up with. We will email you a 6-digit code to set a new password.</p>
@@ -47,7 +47,7 @@ async function api(url, body) { const r = await fetch(url, { method: 'POST', hea
 const err = (m) => { $('#err').textContent = m || ''; };
 $('#back').href = back; if (q.get('email')) $('#em').value = q.get('email');
 const send = async () => { err(); try { const d = await api('/api/account/forgot', { email: $('#em').value.trim() });
-  $('#hint').innerHTML = `If <b>${d.email_hint.replace(/[<>&]/g, '')}</b> has a Zynverix account, a code is on its way. Check your inbox and spam. It works for 30 minutes.`; show('s2'); $('#otp').focus(); } catch (e) { err(e.message); } };
+  $('#hint').innerHTML = `If <b>${d.email_hint.replace(/[<>&]/g, '')}</b> has an online account with us, a code is on its way. Check your inbox and spam. It works for 30 minutes.`; show('s2'); $('#otp').focus(); } catch (e) { err(e.message); } };
 $('#send').onclick = send; $('#em').onkeydown = (e) => { if (e.key === 'Enter') send(); };
 $('#again').onclick = (e) => { e.preventDefault(); send(); };
 $('#save').onclick = async () => { err(); if ($('#pw').value !== $('#pw2').value) return err('The two passwords are not the same');
