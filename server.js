@@ -346,8 +346,11 @@ app.post('/api/account/signup/verify', limit(20), wrap((req) => {
 const googleClientId = () => process.env.ZYN_GOOGLE_CLIENT_ID || getSet('google_client_id') || '';
 app.post('/api/account/google', limit(20), wrap(async (req) => {
   const cid = googleClientId(); if (!cid) throw new E('Google sign-in is not set up yet', 503);
-  const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(str(req.body?.credential)));
+  // an ID token (Google button) or an access token (account chooser popup on the POS sign-in page)
+  const at = str(req.body?.access_token);
+  const r = await fetch('https://oauth2.googleapis.com/tokeninfo?' + (at ? 'access_token=' + encodeURIComponent(at) : 'id_token=' + encodeURIComponent(str(req.body?.credential))));
   const g = await r.json().catch(() => ({}));
+  if (at && r.ok) g.iss = 'accounts.google.com';
   if (!r.ok || g.aud !== cid || !['accounts.google.com', 'https://accounts.google.com'].includes(g.iss) || String(g.email_verified) !== 'true' || Number(g.exp) * 1000 < Date.now()) throw new E('Google sign-in failed. Try again.', 401);
   const email = String(g.email).toLowerCase();
   let c = Q('SELECT * FROM customers WHERE email=?').get(email);

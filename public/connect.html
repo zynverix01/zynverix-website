@@ -19,7 +19,7 @@ body{background:radial-gradient(circle at 25% 15%,#4b2fe0,#17123a);min-height:10
   <section id="auth" class="hidden" style="display:flex;flex-direction:column;gap:14px">
     <h2 style="margin:0" id="authH">Continue with Google</h2>
     <p class="muted" style="margin:0">One tap with your Gmail. No extra password to remember. Your license keys are kept on this online account.</p>
-    <div id="gbtn" style="min-height:44px"></div>
+    <button type="button" id="gbtn" class="btn" style="display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;border:1.5px solid #dadce0;color:#1f1f1f;font-weight:700;min-height:48px;border-radius:999px;width:100%"><svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.1-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Sign in with Google</button>
     <button type="button" class="linkbtn small hidden" id="useEmail" style="background:none;border:0;color:#4b2fe0;font:inherit;font-weight:700;cursor:pointer;padding:0;text-align:left">No Gmail? Use email and a password instead</button>
     <div id="emailBox" style="display:flex;flex-direction:column;gap:14px">
     <div class="or" id="orline">or with email</div>
@@ -61,7 +61,7 @@ body{background:radial-gradient(circle at 25% 15%,#4b2fe0,#17123a);min-height:10
 {
 const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
+const mem = {}; const ls = { get: (k) => mem[k] || null, set: (k, v) => { if (v) mem[k] = v; else delete mem[k]; } }; // this page never reuses an earlier sign-in: the person picks the account every time
 const code = new URLSearchParams(location.search).get('code') || '';
 $('#fgt').href = '/forgot.html?back=' + encodeURIComponent(location.pathname + location.search);
 const show = (id) => ['auth', 'verify', 'approve', 'ok'].forEach((x) => $('#' + x).classList.toggle('hidden', x !== id));
@@ -103,13 +103,15 @@ window.onGoogle = async (resp) => { $('#err').textContent = '';
   catch (err) { show('auth'); $('#auth').classList.add('hidden'); return fail(err); }
   const site = await api('/api/site').catch(() => ({}));
   if (site.google_client_id) {
-    const init = () => { if (!window.google?.accounts?.id) return setTimeout(init, 200);
-      google.accounts.id.initialize({ client_id: site.google_client_id, callback: window.onGoogle });
-      google.accounts.id.renderButton($('#gbtn'), { theme: 'outline', size: 'large', text: 'continue_with', shape: 'pill', width: 320 }); };
+    let tc = null;
+    const init = () => { if (!window.google?.accounts?.oauth2) return setTimeout(init, 200);
+      tc = google.accounts.oauth2.initTokenClient({ client_id: site.google_client_id, scope: 'openid email profile', prompt: 'select_account',
+        callback: async (t) => { if (t.error) return; $('#err').textContent = '';
+          try { const r = await api('/api/account/google', 'POST', { access_token: t.access_token }); ls.set('zyn_session', r.token); await afterLogin(); } catch (err) { fail(err); } } }); };
+    $('#gbtn').onclick = () => { if (!tc) return fail(new Error('Google is still loading. Try again in a second.')); tc.requestAccessToken({ prompt: 'select_account' }); };
     init();
     $('#emailBox').style.display = 'none'; $('#useEmail').classList.remove('hidden'); // Google first; email only if they ask
   } else { $('#gbtn').classList.add('hidden'); $('#orline').classList.add('hidden'); $('#authH').textContent = 'Sign up or sign in'; }
-  if (ls.get('zyn_session')) { try { return await afterLogin(); } catch { ls.set('zyn_session', null); } }
   show('auth');
 })();
 }
